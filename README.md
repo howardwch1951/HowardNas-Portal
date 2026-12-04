@@ -75,7 +75,14 @@ flowchart LR
 
 ## 本機執行
 
-專案宣告支援 Node.js 18 以上，需搭配 npm。先將 [`.env.example`](.env.example) 複製為 `.env`，填寫必要設定，再於專案根目錄執行下列指令。
+專案宣告支援 Node.js 18 以上，需搭配 npm。若尚未取得原始碼，請先複製 GitHub 倉庫。
+
+```sh
+git clone https://github.com/howardwch1951/HowardNas-Portal.git
+cd HowardNas-Portal
+```
+
+將 [`.env.example`](.env.example) 複製為 `.env` 並填寫必要設定，再於專案根目錄執行下列指令。
 
 ```sh
 npm ci
