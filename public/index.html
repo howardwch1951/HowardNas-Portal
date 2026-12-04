@@ -1,0 +1,1312 @@
+<!DOCTYPE html>
+<html lang="zh-TW" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>HowardNas Portal</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="portal-header.js"></script>
+  <style>
+    body { background-color: #0b1120; color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    .glass { background: rgba(30, 41, 59, 0.65); backdrop-filter: blur(14px); border: 1px solid rgba(255, 255, 255, 0.08); }
+    .glass-modal { background: rgba(15, 23, 42, 0.96); backdrop-filter: blur(16px); border: 1px solid rgba(255, 255, 255, 0.12); }
+    .drag-over-zone { border: 2px dashed #38bdf8 !important; background: rgba(56, 189, 248, 0.08) !important; }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: rgba(15, 23, 42, 0.6); }
+    ::-webkit-scrollbar-thumb { background: rgba(51, 65, 85, 0.8); border-radius: 4px; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    /* 避免觸控按鈕觸發雙擊縮放。 */
+	* {
+	  touch-action: manipulation;
+	  -webkit-tap-highlight-color: transparent;
+	}
+  </style>
+</head>
+<body class="min-h-screen p-3 sm:p-6 md:p-8" @click="activeMenuId = null">
+	<div id="app" class="max-w-7xl mx-auto space-y-6">
+  
+	<portal-header current-tab="home"></portal-header>      
+
+    <!-- 儀表板區塊 -->
+    <section v-if="canRead('disk') || canRead('sys_load') || canRead('net_bandwidth')" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div v-if="canRead('disk')" class="glass p-5 rounded-2xl flex flex-col items-center justify-between">
+        <div class="w-full flex justify-between items-center mb-1">
+          <h3 class="text-sm font-semibold text-slate-300">儲存空間</h3>
+          <span class="text-xs px-2 py-0.5 rounded font-bold" :class="metrics.disk.percent >= 80 ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30' : 'bg-blue-500/20 text-blue-400'">
+            {{ metrics.disk.percent }}% 已使用
+          </span>
+        </div>
+        <div class="relative w-36 h-36 my-1 flex items-center justify-center">
+          <canvas id="diskChart"></canvas>
+        </div>
+        <div class="text-xs text-slate-300 text-center space-y-0.5">
+          <div>已用: <span class="font-bold text-blue-400">{{ formatDynamicBytes(metrics.disk.used) }}</span> / 總量: {{ formatDynamicBytes(metrics.disk.total) }}</div>
+          <div class="text-slate-400">可用: {{ formatDynamicBytes(metrics.disk.free) }}</div>
+        </div>
+      </div>
+
+      <!-- 系統負載趨勢 -->
+      <div v-if="canRead('sys_load')" class="glass p-5 rounded-2xl lg:col-span-2 flex flex-col justify-between">
+        <div class="flex justify-between items-center mb-2">
+          <h3 class="text-sm font-semibold text-slate-300">系統負載趨勢</h3>
+          <span class="text-xs text-slate-400 font-mono flex items-center gap-1.5 flex-wrap">
+            <span>CPU: <b class="text-sky-400">{{ metrics.cpu }}%</b></span> | 
+            <span>RAM: <b class="text-purple-400">{{ formatDynamicBytes(metrics.ram.used) }}({{ metrics.ram.percent }}%)</b></span>
+
+            <span v-if="metrics.ram.percent >= 80" class="px-1.5 py-0.2 rounded text-[10px] bg-rose-500/20 text-rose-400 font-bold border border-rose-500/30 animate-pulse">⚠️ >80%</span>
+          </span>
+        </div>
+        <div class="h-44 w-full"><canvas id="sysChart"></canvas></div>
+      </div>
+
+      <!-- 即時網路頻寬 -->
+      <div v-if="canRead('net_bandwidth')" class="glass p-5 rounded-2xl flex flex-col justify-between">
+        <div class="flex justify-between items-center mb-2">
+          <h3 class="text-sm font-semibold text-slate-300">即時網路頻寬</h3>
+          <div class="text-xs font-mono">
+            <span class="text-emerald-400">↓ {{ formatNetRate(metrics.network.rx_bytes) }}</span>
+            <span class="text-amber-400 ml-1">↑ {{ formatNetRate(metrics.network.tx_bytes) }}</span>
+          </div>
+        </div>
+        <div class="h-44 w-full"><canvas id="netChart"></canvas></div>
+      </div>
+    </section>
+
+    <!-- Docker 容器狀態 -->
+    <section v-if="canRead('docker_status')" class="glass p-6 rounded-2xl transition-all">
+      <div class="flex justify-between items-center cursor-pointer select-none mb-4" @click="isDockerCollapsed = !isDockerCollapsed">
+        <div class="flex items-center gap-2">
+          <i data-lucide="boxes" class="w-5 h-5 text-indigo-400"></i>
+          <h2 class="text-lg font-bold text-slate-200">Docker 容器狀態</h2>
+          <span class="text-xs text-slate-400 font-normal">({{ dockerList.length }} 個容器)</span>
+        </div>
+        <button class="p-1 text-slate-400 hover:text-slate-200">
+          <i :data-lucide="isDockerCollapsed ? 'chevron-up' : 'chevron-down'" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <div v-show="!isDockerCollapsed" class="space-y-3">
+        <div class="overflow-x-auto rounded-xl border border-slate-700/60 bg-slate-900/40">
+          <table class="w-full text-left text-sm min-w-[750px]">
+            <thead class="bg-slate-800/70 text-slate-400 text-xs select-none border-b border-slate-700/60">
+              <tr>
+                <th @click="toggleSort('name')" class="py-3 px-4 cursor-pointer hover:text-blue-400 transition whitespace-nowrap">
+                  <div class="flex items-center gap-1.5"><span>服務名稱</span><span v-if="sortKey === 'name'" class="text-blue-400">{{ sortDir === 'asc' ? '▲' : '▼' }}</span></div>
+                </th>
+                <th @click="toggleSort('state')" class="py-3 px-4 cursor-pointer hover:text-blue-400 transition whitespace-nowrap">
+                  <div class="flex items-center gap-1.5"><span>狀態</span><span v-if="sortKey === 'state'" class="text-blue-400">{{ sortDir === 'asc' ? '▲' : '▼' }}</span></div>
+                </th>
+                <th @click="toggleSort('cpu')" class="py-3 px-4 cursor-pointer hover:text-blue-400 transition whitespace-nowrap">
+                  <div class="flex items-center gap-1.5"><span>CPU</span><span v-if="sortKey === 'cpu'" class="text-blue-400">{{ sortDir === 'asc' ? '▲' : '▼' }}</span></div>
+                </th>
+                <th @click="toggleSort('mem')" class="py-3 px-4 cursor-pointer hover:text-blue-400 transition whitespace-nowrap">
+                  <div class="flex items-center gap-1.5"><span>記憶體</span><span v-if="sortKey === 'mem'" class="text-blue-400">{{ sortDir === 'asc' ? '▲' : '▼' }}</span></div>
+                </th>
+                <th class="py-3 px-4 whitespace-nowrap">即時網路流量</th>
+                <th v-if="canWrite('docker_status')" class="py-3 px-4 text-right whitespace-nowrap">操作</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-800/80">
+              <tr v-for="c in displayedContainers" :key="c.id" class="hover:bg-slate-800/40 transition">
+                <!-- 容器名稱 -->
+                <td class="py-3 px-4 font-medium text-slate-200 whitespace-nowrap">
+                  <div class="flex items-center gap-2.5">
+                    <div class="w-6 h-6 rounded flex items-center justify-center flex-shrink-0 overflow-hidden bg-slate-800 border border-slate-700">
+                      <img :src="getDockerIconUrl(c.name)" class="w-full h-full object-contain p-0.5" />
+                    </div>
+                    <span class="truncate max-w-[180px]">{{ c.name }}</span>
+                  </div>
+                </td>
+
+                <!-- 狀態 -->
+                <td class="py-3 px-4 whitespace-nowrap">
+                  <span :class="c.state === 'running' ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30' : 'bg-rose-500/20 text-rose-400 border-rose-500/30'" class="px-2.5 py-0.5 rounded text-[11px] font-bold border">
+                    {{ c.state === 'running' ? '運行中' : '已停止' }}
+                  </span>
+                </td>
+
+                <!-- CPU -->
+                <td class="py-3 px-4 font-mono whitespace-nowrap">
+                  <div class="hidden xl:flex items-center gap-2.5">
+                    <div class="flex items-end gap-0.5 h-5 w-24 bg-slate-900/80 px-1 py-0.5 rounded border border-slate-800 flex-shrink-0">
+                      <div v-for="(val, idx) in (containerHistories[c.id]?.cpu || [])" :key="idx" 
+                           class="w-1.5 rounded-t transition-all bg-emerald-400"
+                           :style="{ height: getSparklineHeight(containerHistories[c.id]?.cpu, val) + '%' }"
+                           :title="val.toFixed(1) + '%'"></div>
+                    </div>
+                    <span class="text-emerald-400 font-bold text-xs w-14 text-right">{{ c.cpu.toFixed(2) }}%</span>
+                  </div>
+                  <div class="xl:hidden text-emerald-400 font-bold text-xs">
+                    {{ c.cpu.toFixed(2) }}%
+                  </div>
+                </td>
+
+                <!-- 記憶體 -->
+                <td class="py-3 px-4 font-mono whitespace-nowrap">
+                  <div class="hidden xl:flex items-center gap-2.5">
+                    <div class="flex items-end gap-0.5 h-5 w-24 bg-slate-900/80 px-1 py-0.5 rounded border border-slate-800 flex-shrink-0">
+                      <div v-for="(val, idx) in (containerHistories[c.id]?.mem || [])" :key="idx" 
+                           class="w-1.5 rounded-t transition-all bg-purple-400"
+                           :style="{ height: getSparklineHeight(containerHistories[c.id]?.mem, val, true) + '%' }"
+                           :title="val.toFixed(1) + '%'"></div>
+                    </div>
+                    <div class="text-xs">
+                      <span :class="getMemColorClass(c.mem)" class="font-bold">{{ formatDynamicBytes(c.mem) }}</span>
+                      <span class="text-[10px] text-slate-400 ml-1">({{ getContainerMemPercent(c.mem) }}%)</span>
+                    </div>
+                  </div>
+                  <div class="xl:hidden text-xs">
+                    <span :class="getMemColorClass(c.mem)" class="font-bold">{{ formatDynamicBytes(c.mem) }}</span>
+                    <span class="text-[10px] text-slate-400 ml-1">({{ getContainerMemPercent(c.mem) }}%)</span>
+                  </div>
+                </td>
+
+                <!-- 網路即時流量 -->
+                <td class="py-3 px-4 font-mono text-xs whitespace-nowrap text-slate-300">
+                  <div class="text-[11px] text-emerald-400">↓ {{ formatNetRate(c.netRx) }}</div>
+                  <div class="text-[11px] text-amber-400">↑ {{ formatNetRate(c.netTx) }}</div>
+                </td>
+
+                <!-- 操作選單 -->
+                <td v-if="canWrite('docker_status')" class="py-3 px-4 text-right relative whitespace-nowrap">
+                  <button @click.stop="toggleMenu(c.id)" class="p-1.5 text-slate-400 hover:text-slate-100 hover:bg-slate-800 rounded-md transition cursor-pointer">
+                    <i data-lucide="more-horizontal" class="w-5 h-5 pointer-events-none"></i>
+                  </button>
+
+                  <div v-if="activeMenuId === c.id" @click.stop class="absolute right-4 top-11 z-50 w-48 bg-slate-900 border border-slate-700/80 rounded-xl shadow-2xl p-1.5 space-y-0.5 text-left">
+                    <div class="px-3 py-2 text-xs font-bold text-slate-400 border-b border-slate-800 truncate select-none">{{ c.name }}</div>
+                    <button v-if="hasTab('docker_log')" @click="viewContainerLog(c)" class="w-full text-left px-3 py-2 hover:bg-blue-600 hover:text-white rounded-lg text-xs text-slate-200 flex items-center gap-2 transition cursor-pointer">
+                      <i data-lucide="file-text" class="w-3.5 h-3.5"></i> 檢視日誌
+                    </button>
+                    <button v-if="c.state === 'running'" @click="dockerAction(c, 'stop')" class="w-full text-left px-3 py-2 hover:bg-rose-600 hover:text-white rounded-lg text-xs text-rose-400 flex items-center gap-2 transition cursor-pointer">
+                      <i data-lucide="square" class="w-3.5 h-3.5"></i> 停止
+                    </button>
+                    <button v-else @click="dockerAction(c, 'start')" class="w-full text-left px-3 py-2 hover:bg-emerald-600 hover:text-white rounded-lg text-xs text-emerald-400 flex items-center gap-2 transition cursor-pointer">
+                      <i data-lucide="play" class="w-3.5 h-3.5"></i> 啟動
+                    </button>
+                    <button @click="dockerAction(c, 'restart')" class="w-full text-left px-3 py-2 hover:bg-amber-600 hover:text-white rounded-lg text-xs text-amber-400 flex items-center gap-2 transition cursor-pointer">
+                      <i data-lucide="rotate-cw" class="w-3.5 h-3.5"></i> 重啟
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div v-if="sortedContainers.length > 10" class="text-center pt-1">
+          <button @click="toggleDockerExpand" class="px-4 py-1.5 bg-slate-800/80 hover:bg-slate-700 text-slate-300 border border-slate-700 rounded-lg text-xs font-medium transition">
+            {{ isDockerTableExpanded ? '收起（僅顯示前 10 筆）' : `展開全部（共 ${sortedContainers.length} 筆）` }}
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 服務導覽 -->
+    <section v-if="canRead('bookmarks') && (bookmarks.length > 0 || canWrite('bookmarks'))" class="glass p-6 rounded-2xl transition-all">
+      <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+        <div class="flex items-center gap-2 cursor-pointer select-none" @click="isBookmarksCollapsed = !isBookmarksCollapsed">
+          <i data-lucide="layout-grid" class="w-5 h-5 text-blue-400"></i>
+          <h2 class="text-lg font-bold text-slate-200">服務導覽</h2>
+          <i :data-lucide="isBookmarksCollapsed ? 'chevron-up' : 'chevron-down'" class="w-5 h-5 text-slate-400"></i>
+          <span v-if="isBookmarkEditMode" class="text-xs bg-amber-500/20 text-amber-300 border border-amber-500/30 px-2 py-0.5 rounded-full ml-2 animate-pulse">編輯模式中</span>
+        </div>
+
+        <div v-if="canWrite('bookmarks')" class="flex items-center gap-2">
+          <button v-if="!isBookmarkEditMode" @click="enterBookmarkEdit" class="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 rounded-lg text-sm flex items-center gap-1.5 transition">
+            <i data-lucide="edit" class="w-4 h-4"></i> 編輯
+          </button>
+          <template v-else>
+            <button @click="finishBookmarkEdit" class="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-lg text-sm transition">編輯完成</button>
+            <button @click="cancelBookmarkEdit" class="px-3.5 py-1.5 bg-rose-600/80 hover:bg-rose-600 text-white rounded-lg text-sm transition">取消</button>
+          </template>
+          <button @click="openBookmarkModal()" class="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm flex items-center gap-1.5 transition">
+            <i data-lucide="plus" class="w-4 h-4"></i> 新增服務
+          </button>
+        </div>
+      </div>
+
+      <div v-show="!isBookmarksCollapsed" class="mt-4 space-y-6">
+        <div v-for="cat in categories" :key="cat"
+             @dragover.prevent="onCategoryDragOver(cat)"
+             @dragleave="onCategoryDragLeave(cat, $event)"
+             @drop="onCategoryDrop(cat, $event)"
+             :class="isBookmarkEditMode && activeDragCategory === cat ? 'drag-over-zone' : 'border-transparent'"
+             class="p-3 rounded-xl border transition-all">
+          
+          <div class="text-sm font-bold text-blue-400 mb-3 flex items-center gap-2 border-b border-slate-700/60 pb-1">
+            <span>{{ cat }}</span>
+            <span class="text-xs font-normal text-slate-500">({{ getBookmarksByGroup(cat).length }})</span>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 min-h-[60px]">
+            <div v-for="b in getBookmarksByGroup(cat)" :key="b.id"
+                 :draggable="isBookmarkEditMode"
+                 @dragstart="onBookmarkDragStart(b, $event)"
+                 @dragend="onBookmarkDragEnd"
+                 @drop.stop="onBookmarkDropOnCard(b, cat, $event)"
+                 @click="onBookmarkCardClick(b)"
+                 :class="isBookmarkEditMode ? 'cursor-grab active:cursor-grabbing border-dashed border-amber-500/50 hover:border-amber-400' : 'cursor-pointer hover:border-blue-500'"
+                 class="relative p-4 bg-slate-800/80 rounded-xl border border-slate-700 transition flex flex-col justify-between group shadow-sm select-none">
+              
+              <button v-if="isBookmarkEditMode && canWrite('bookmarks')" @click.stop="deleteBookmark(b.id)" class="absolute -top-2 -right-2 p-1 bg-rose-600 text-white rounded-full hover:scale-110 transition shadow-md z-10" title="刪除服務">
+                <i data-lucide="x" class="w-4 h-4 flex-shrink-0"></i>
+              </button>
+
+              <div class="flex items-center gap-3">
+                <div class="w-8 h-8 rounded-lg bg-slate-900/80 border border-slate-700 flex items-center justify-center flex-shrink-0 overflow-hidden p-1">
+                  <img v-if="b.icon" :src="b.icon" class="w-full h-full object-contain" @error="$event.target.style.display='none'" />
+                  <i v-else data-lucide="globe" class="w-4 h-4 text-blue-400"></i>
+                </div>
+                <div class="truncate">
+                  <div class="text-base font-bold text-slate-100 group-hover:text-blue-400 transition truncate">{{ b.name }}</div>
+                  <div class="text-xs text-slate-400 truncate mt-0.5">{{ b.url }}</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 遠端電源控制 -->
+    <section v-if="canRead('wol') && (wolList.length > 0 || canWrite('wol'))" class="glass p-6 rounded-2xl transition-all">
+      <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 mb-4">
+        <div class="flex items-center gap-2 cursor-pointer select-none" @click="isWolCollapsed = !isWolCollapsed">
+          <i data-lucide="power" class="w-5 h-5 text-amber-400"></i>
+          <h2 class="text-lg font-bold text-slate-200">遠端開關機</h2>
+          <i :data-lucide="isWolCollapsed ? 'chevron-up' : 'chevron-down'" class="w-5 h-5 text-slate-400"></i>
+        </div>
+
+        <div v-if="canWrite('wol')" class="flex items-center gap-2">
+          <button v-if="!isWolEditMode" @click="enterWolEdit" class="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 rounded-lg text-sm flex items-center gap-1.5 transition">
+            <i data-lucide="edit" class="w-4 h-4"></i> 編輯
+          </button>
+          <template v-else>
+            <button @click="finishWolEdit" class="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-lg text-sm transition">編輯完成</button>
+            <button @click="cancelWolEdit" class="px-3.5 py-1.5 bg-rose-600/80 hover:bg-rose-600 text-white rounded-lg text-sm transition">取消</button>
+          </template>
+          <button @click="openWolModal()" class="px-3.5 py-1.5 bg-amber-600 hover:bg-amber-500 text-white rounded-lg text-sm flex items-center gap-1.5 transition">
+            <i data-lucide="plus" class="w-4 h-4"></i> 新增設備
+          </button>
+        </div>
+      </div>
+
+      <div v-show="!isWolCollapsed" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+        <div v-for="dev in wolList" :key="dev.id"
+             :draggable="isWolEditMode"
+             @dragstart="onWolDragStart(dev, $event)"
+             @dragend="onWolDragEnd"
+             @drop="onWolDrop(dev, $event)"
+             @click="onWolCardClick(dev)"
+             :class="isWolEditMode ? 'cursor-grab active:cursor-grabbing border-dashed border-amber-500/50 hover:border-amber-400' : ''"
+             class="relative p-4 bg-slate-800/70 rounded-xl border border-slate-700 flex items-center justify-between select-none shadow-sm transition">
+          
+          <button v-if="isWolEditMode" @click.stop="deleteWolDevice(dev.id)" class="absolute -top-2 -right-2 p-1 bg-rose-600 text-white rounded-full hover:scale-110 transition shadow-md z-10" title="刪除設備">
+            <i data-lucide="x" class="w-4 h-4 flex-shrink-0"></i>
+          </button>
+
+          <div class="flex items-start gap-3">
+            <span :class="dev.alive ? 'bg-emerald-500 animate-pulse' : 'bg-slate-600'" class="mt-1 w-3 h-3 rounded-full flex-shrink-0" :title="dev.alive ? '在線' : '離線'"></span>
+            <div>
+              <div class="text-base font-bold text-slate-100">{{ dev.name }}</div>
+              <div class="text-xs font-mono text-slate-400 mt-0.5">{{ dev.mac }}</div>
+            </div>
+          </div>
+
+          <div v-if="!isWolEditMode && canRead('wol')" class="flex items-center gap-1.5">
+            <button @click.stop="confirmWol(dev)" class="px-2.5 py-1.5 bg-amber-600/30 hover:bg-amber-600 text-amber-300 hover:text-white rounded-lg text-xs font-bold transition cursor-pointer">
+              開機
+            </button>
+            <button @click.stop="confirmShutdown(dev)" class="px-2.5 py-1.5 bg-rose-600/30 hover:bg-rose-600 text-rose-300 hover:text-white rounded-lg text-xs font-bold transition cursor-pointer">
+              關機
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+	<!-- 內網 Ping -->
+    <section v-if="canRead('ping')" class="glass p-5 rounded-2xl space-y-3">
+      <div class="flex justify-between items-center">
+        <h3 class="text-md font-bold flex items-center gap-2 text-slate-100">
+          <i data-lucide="activity" class="w-5 h-5 text-teal-400"></i> 內網 Ping 快速檢測
+        </h3>
+        <span v-if="isPinging" class="text-xs text-teal-400 flex items-center gap-1.5 animate-pulse font-mono">
+          <span class="w-2 h-2 rounded-full bg-teal-400"></span> 檢測中...
+        </span>
+      </div>
+
+      <div class="flex gap-2 max-w-md">
+        <input v-model="pingHost" @keyup.enter="executePing" placeholder="例如: 192.0.2.1" class="bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm flex-1 font-mono text-slate-200 focus:outline-none focus:border-teal-500">
+        <button @click="executePing" :disabled="isPinging" class="px-4 py-2 bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white rounded-lg text-sm transition flex items-center gap-1.5 font-medium cursor-pointer">
+          <i data-lucide="play" class="w-3.5 h-3.5" :class="isPinging ? 'animate-spin' : ''"></i>
+          <span>{{ isPinging ? '檢測中' : '測試' }}</span>
+        </button>
+      </div>
+
+      <!-- Ping 結果 -->
+      <div v-if="pingConsoleLines.length > 0" class="mt-3 p-3.5 bg-black/90 rounded-xl border border-slate-800 font-mono text-xs text-slate-300 space-y-1 select-text">
+        <div v-for="(line, idx) in pingConsoleLines" :key="idx" 
+             :class="line.includes('回覆') ? 'text-emerald-400' : line.includes('逾時') ? 'text-rose-400' : 'text-slate-400'">
+          {{ line }}
+        </div>
+
+        <!-- 統計資料 -->
+        <div v-if="pingSummary" class="pt-2.5 mt-2.5 border-t border-slate-800/80 space-y-1 text-slate-400">
+          <div>{{ pingSummary.host }} 的 Ping 統計資料:</div>
+          <div class="pl-4">封包: 已傳送 = {{ pingSummary.sent }}，已收到 = {{ pingSummary.received }}，已遺失 = {{ pingSummary.lost }} ({{ pingSummary.lostPercent }}% 遺失)</div>
+          <div v-if="pingSummary.received > 0" class="pl-4">往返時間 (毫秒): 最小值 = <span class="text-teal-400">{{ pingSummary.min }}ms</span>，最大值 = <span class="text-amber-400">{{ pingSummary.max }}ms</span>，平均 = <span class="text-sky-400">{{ pingSummary.avg }}ms</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 書籤編輯視窗 -->
+    <div v-if="isBookmarkModalOpen" class="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+      <div class="glass-modal p-6 rounded-2xl max-w-md w-full space-y-4 max-h-[90vh] overflow-y-auto">
+        <h3 class="text-lg font-bold text-slate-100">{{ isEditingBookmark ? '編輯服務' : '新增服務' }}</h3>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">名稱</label>
+          <input v-model="bmForm.name" placeholder="例如: Portainer" class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2 text-sm">
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">網址 (URL)</label>
+          <div class="flex gap-2">
+            <input v-model="bmForm.url" placeholder="https://..." class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2 text-sm">
+            <button type="button" @click="autoDetectIcon" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-xs text-blue-400 whitespace-nowrap">自動抓取</button>
+          </div>
+        </div>
+        <div class="space-y-2.5 p-3.5 bg-slate-900/70 rounded-xl border border-slate-800">
+          <div class="flex justify-between items-center">
+            <label class="text-xs font-bold text-slate-300">服務圖示</label>
+            <button v-if="bmForm.icon" type="button" @click="clearIcon" class="text-[11px] text-rose-400 hover:underline">清除圖示</button>
+          </div>
+          <div class="flex items-center gap-3">
+            <div class="w-12 h-12 rounded-xl flex items-center justify-center overflow-hidden p-1.5 flex-shrink-0 bg-slate-800 border border-slate-700">
+              <img v-if="bmForm.icon" :src="bmForm.icon" class="w-full h-full object-contain" />
+              <svg v-else class="w-6 h-6 text-slate-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
+            </div>
+            <div class="flex-1 flex gap-2">
+              <input v-model="bmForm.icon" placeholder="貼上網址或下方點選" class="bg-slate-800 border border-slate-700 rounded-lg p-2 text-xs flex-1 text-slate-200">
+              <label class="px-3 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-xs cursor-pointer text-slate-300 flex items-center">
+                <span>上傳</span><input type="file" @change="handleIconUpload" accept="image/*" class="hidden">
+              </label>
+            </div>
+          </div>
+          <div class="pt-1 space-y-2">
+            <input v-model="iconSearchKeyword" placeholder="搜尋圖庫..." class="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-200">
+            <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-40 overflow-y-auto p-1 border border-slate-800 rounded-xl bg-slate-950/40">
+              <button v-for="ico in filteredPresetIcons" :key="ico.slug" @click.stop.prevent="selectIcon(ico)" type="button"
+                      class="px-2.5 py-2 rounded-lg border text-left flex items-center justify-between text-xs transition"
+                      :class="isIconActive(ico) ? 'bg-blue-600/30 border-blue-400 text-blue-100 font-bold ring-2 ring-blue-500/50' : 'bg-slate-850 hover:bg-slate-800 border-slate-700/80 text-slate-300'">
+                <div class="flex items-center gap-2 truncate mr-1">
+                  <img :src="ico.url" class="w-4 h-4 object-contain flex-shrink-0">
+                  <span class="truncate">{{ ico.name }}</span>
+                </div>
+                <span v-if="isIconActive(ico)" class="text-blue-400 font-bold">✓</span>
+              </button>
+            </div>
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">分類標籤</label>
+          <input v-model="bmForm.group" placeholder="例如: 系統" class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2 text-sm">
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button @click="isBookmarkModalOpen = false" class="px-4 py-2 bg-slate-700 rounded-lg text-sm">取消</button>
+          <button @click="saveBookmark" class="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm font-medium">儲存</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 裝置編輯視窗 -->
+    <div v-if="isWolModalOpen" class="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+      <div class="glass-modal p-6 rounded-2xl max-w-lg w-full space-y-4">
+        <h3 class="text-lg font-bold text-slate-100">{{ isEditingWol ? '編輯設備' : '新增遠端喚醒設備' }}</h3>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">從同網段設備中選取 (ARP 表)</label>
+          <select @change="onSelectLanDevice($event)" class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2 text-sm text-slate-300">
+            <option value="">-- 請選擇設備 --</option>
+            <option v-for="d in lanDevices" :key="d.mac" :value="JSON.stringify(d)">{{ d.ip }} - {{ d.mac }}</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">設備名稱</label>
+          <input v-model="wolForm.name" placeholder="例如: 工作站" class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2 text-sm">
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">MAC 位址</label>
+          <input v-model="wolForm.mac" readonly class="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-sm font-mono text-slate-400">
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">IP 位址</label>
+          <input v-model="wolForm.ip" readonly class="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-sm font-mono text-slate-400">
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button @click="isWolModalOpen = false" class="px-4 py-2 bg-slate-700 rounded-lg text-sm">取消</button>
+          <button @click="saveWolDevice" class="px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-lg text-sm">儲存</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 共用提示視窗 -->
+    <div v-if="customDialog.isOpen" class="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+      <div class="glass-modal p-6 rounded-2xl max-w-sm w-full space-y-4 border border-slate-700 shadow-2xl">
+        <div class="flex items-center gap-3">
+          <div class="p-2 rounded-xl" :class="customDialog.type === 'danger' ? 'bg-rose-500/20 text-rose-400' : 'bg-amber-500/20 text-amber-400'">
+            <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+          </div>
+          <h3 class="text-base font-bold text-slate-100">{{ customDialog.title }}</h3>
+        </div>
+        <p class="text-sm text-slate-300 leading-relaxed whitespace-pre-wrap">{{ customDialog.message }}</p>
+        <div class="flex justify-end gap-2 pt-2">
+          <button v-if="customDialog.cancelText" @click="customDialog.onCancel" class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs transition">
+            {{ customDialog.cancelText }}
+          </button>
+          <button @click="customDialog.onConfirm" class="px-4 py-2 rounded-lg text-xs font-medium transition text-white"
+                  :class="customDialog.type === 'danger' ? 'bg-rose-600 hover:bg-rose-500' : 'bg-blue-600 hover:bg-blue-500'">
+            {{ customDialog.confirmText }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    const { createApp, ref, computed, onMounted, nextTick } = Vue;
+
+    createApp({
+      setup() {
+        const cachedAuth = JSON.parse(localStorage.getItem('portal_auth_cache') || 'null');
+        const userPerm = ref(cachedAuth || { email: '', nickname: '', tabs: ['home'], permissions: {} });
+
+        const metrics = ref({ cpu: 0, ram: { total: 1, used: 0, percent: 0 }, disk: { used: 0, total: 1, free: 0, percent: 0 }, network: { rx_bytes: 0, tx_bytes: 0 }, temperature: 0 });
+        
+        const dockerList = ref([]);
+        const containerHistories = ref({}); // 記錄每個容器最近 15 筆的歷史數值供趨勢圖使用
+        const bookmarks = ref([]);
+        const wolList = ref([]);
+        const lanDevices = ref([]);
+        const activeMenuId = ref(null);
+        const sortKey = ref(localStorage.getItem('docker_sort_key') || 'name');
+        const sortDir = ref(localStorage.getItem('docker_sort_dir') || 'asc');
+        const isDockerTableExpanded = ref(false);
+
+        const isDockerCollapsed = ref(false);
+        const isBookmarksCollapsed = ref(false);
+        const isWolCollapsed = ref(false);
+
+        const isBookmarkEditMode = ref(false);
+        const isWolEditMode = ref(false);
+
+        let draggedBookmark = null;
+        let draggedWol = null;
+        let bookmarkSnapshot = [];
+        let wolSnapshot = [];
+
+        const isBookmarkModalOpen = ref(false);
+        const isEditingBookmark = ref(false);
+        const bmForm = ref({ id: null, name: '', url: '', group: '', icon: '' });
+        const iconSearchKeyword = ref('');
+
+        const isWolModalOpen = ref(false);
+        const isEditingWol = ref(false);
+        const wolForm = ref({ id: null, name: '', mac: '', ip: '' });
+
+        const pingHost = ref('');
+        const isPinging = ref(false);
+        const pingConsoleLines = ref([]);
+        const pingSummary = ref(null);
+        const pingResult = ref(null);
+
+        const customDialog = ref({
+          isOpen: false, title: '', message: '', confirmText: '確定', cancelText: '取消', type: 'info', onConfirm: null, onCancel: null
+        });
+
+        const showAlert = (message, title = '系統提示') => {
+          customDialog.value = {
+            isOpen: true, title, message, confirmText: '好', cancelText: '', type: 'info',
+            onConfirm: () => { customDialog.value.isOpen = false; }, onCancel: null
+          };
+        };
+
+        const showConfirm = (message, onConfirm, title = '確認操作', type = 'confirm') => {
+          customDialog.value = {
+            isOpen: true, title, message, confirmText: '確定', cancelText: '取消', type,
+            onConfirm: () => { customDialog.value.isOpen = false; if (onConfirm) onConfirm(); },
+            onCancel: () => { customDialog.value.isOpen = false; }
+          };
+        };
+
+        let diskChart = null, sysChart = null, netChart = null;
+        const maxPoints = 12;
+
+        const PRESET_ICONS = [
+          { name: 'Tailscale', slug: 'tailscale', url: 'https://cdn.jsdelivr.net/gh/selfhst/icons/png/tailscale.png' },
+          { name: 'Cloudflare', slug: 'cloudflare', url: 'https://cdn.jsdelivr.net/gh/selfhst/icons/png/cloudflare.png' },
+          { name: 'Portainer', slug: 'portainer', url: 'https://cdn.jsdelivr.net/gh/selfhst/icons/png/portainer.png' },
+          { name: 'Synology DSM', slug: 'synology', url: 'https://cdn.jsdelivr.net/gh/selfhst/icons/png/synology.png' },
+          { name: 'Immich', slug: 'immich', url: 'https://cdn.jsdelivr.net/gh/selfhst/icons/png/immich.png' },
+          { name: 'Homarr', slug: 'homarr', url: 'https://cdn.jsdelivr.net/gh/selfhst/icons/png/homarr.png' },
+          { name: 'Emby', slug: 'emby', url: 'https://cdn.jsdelivr.net/gh/selfhst/icons/png/emby.png' },
+          { name: 'Plex', slug: 'plex', url: 'https://cdn.jsdelivr.net/gh/selfhst/icons/png/plex.png' },
+          { name: 'Jellyfin', slug: 'jellyfin', url: 'https://cdn.jsdelivr.net/gh/selfhst/icons/png/jellyfin.png' },
+          { name: 'Nextcloud', slug: 'nextcloud', url: 'https://cdn.jsdelivr.net/gh/selfhst/icons/png/nextcloud.png' },
+          { name: 'Dozzle', slug: 'dozzle', url: 'https://cdn.jsdelivr.net/gh/selfhst/icons/png/dozzle.png' },
+          { name: 'Vaultwarden', slug: 'vaultwarden', url: 'https://cdn.jsdelivr.net/gh/selfhst/icons/png/vaultwarden.png' }
+        ];
+
+        const isSuperAdmin = computed(() => userPerm.value.isSuperAdmin === true);
+        const canRead = (key) => isSuperAdmin.value || userPerm.value.permissions?.[key]?.read === true;
+        const canWrite = (key) => isSuperAdmin.value || userPerm.value.permissions?.[key]?.write === true;
+        const hasTab = (tab) => isSuperAdmin.value || userPerm.value.tabs?.includes(tab);
+
+        const userDisplayName = computed(() => {
+          const email = userPerm.value?.email || '';
+          const nick = (userPerm.value?.nickname || '').trim();
+          return nick ? `${email} (${nick})` : email;
+        });
+
+        const fetchUserPerm = async () => {
+          try {
+            const res = await fetch('/api/auth/me');
+            const data = await res.json();
+            userPerm.value = data;
+            localStorage.setItem('portal_auth_cache', JSON.stringify(data));
+          } catch(e) {}
+        };
+
+        const categories = computed(() => Array.from(new Set(bookmarks.value.map(b => b.group || '系統'))));
+        const getBookmarksByGroup = (g) => bookmarks.value.filter(b => (b.group || '系統') === g);
+
+        const filteredPresetIcons = computed(() => {
+          const kw = (iconSearchKeyword.value || '').trim().toLowerCase();
+          if (!kw) return PRESET_ICONS;
+          return PRESET_ICONS.filter(i => i.name.toLowerCase().includes(kw) || i.slug.includes(kw));
+        });
+
+        const isIconActive = (ico) => {
+          if (!bmForm.value?.icon) return false;
+          const u = typeof ico === 'string' ? ico : (ico?.url || '');
+          return bmForm.value.icon.trim() === u.trim();
+        };
+
+        const selectIcon = (item) => {
+          const u = typeof item === 'string' ? item : (item?.url || '');
+          bmForm.value.icon = u;
+        };
+        const clearIcon = () => { bmForm.value.icon = ''; };
+
+        const autoDetectIcon = () => {
+          const n = (bmForm.value.name || '').toLowerCase();
+          const match = PRESET_ICONS.find(i => n.includes(i.name.toLowerCase()) || n.includes(i.slug));
+          if (match) { selectIcon(match); return; }
+          if (bmForm.value.url) {
+            try {
+              const d = new URL(bmForm.value.url).hostname;
+              selectIcon(`https://www.google.com/s2/favicons?domain=${d}&sz=64`);
+            } catch (e) {}
+          }
+        };
+
+        const handleIconUpload = (e) => {
+          const f = e.target.files[0];
+          if (!f) return;
+          const r = new FileReader();
+          r.onload = (evt) => selectIcon(evt.target.result);
+          r.readAsDataURL(f);
+        };
+
+        const toggleSort = (key) => {
+          if (sortKey.value === key) {
+            sortDir.value = sortDir.value === 'asc' ? 'desc' : 'asc';
+          } else {
+            sortKey.value = key;
+            sortDir.value = (key === 'cpu' || key === 'mem') ? 'desc' : 'asc';
+          }
+          localStorage.setItem('docker_sort_key', sortKey.value);
+          localStorage.setItem('docker_sort_dir', sortDir.value);
+        };
+
+        const sortedContainers = computed(() => {
+          const list = [...dockerList.value];
+          list.sort((a, b) => {
+            const valA = a[sortKey.value];
+            const valB = b[sortKey.value];
+            if (typeof valA === 'string') {
+              const res = valA.localeCompare(valB);
+              return sortDir.value === 'asc' ? res : -res;
+            }
+            return sortDir.value === 'asc' ? valA - valB : valB - valA;
+          });
+          return list;
+        });
+
+        const displayedContainers = computed(() => {
+          if (isDockerTableExpanded.value) return sortedContainers.value;
+          return sortedContainers.value.slice(0, 10);
+        });
+
+        const formatDynamicBytes = (b) => {
+          if (!b || b <= 0) return '0 B';
+          const u = ['B', 'KB', 'MB', 'GB', 'TB'];
+          const i = Math.floor(Math.log(b) / Math.log(1024));
+          return (b / Math.pow(1024, i)).toFixed(2) + ' ' + u[i];
+        };
+        const formatNetRate = (b) => {
+          if (!b || b <= 0) return '0 KB/s';
+          const u = ['B/s', 'KB/s', 'MB/s', 'GB/s', 'TB/s'];
+          const i = Math.floor(Math.log(b) / Math.log(1024));
+          return (b / Math.pow(1024, i)).toFixed(2) + ' ' + u[i];
+        };
+
+        const getSparklineHeight = (historyArray, currentVal, isMem = false) => {
+          if (!historyArray || historyArray.length === 0) return 20;
+          
+          const validVals = historyArray.filter(v => v !== undefined && v !== null);
+          let max = Math.max(...validVals);
+          let min = Math.min(...validVals);
+          
+          if (isMem && max - min < max * 0.05) {
+            const avg = (max + min) / 2;
+            min = avg * 0.97;
+            max = avg * 1.03;
+          }
+          
+          if (max === min) return 50;
+          
+          const range = max - min;
+          const percentage = (currentVal - min) / range;
+          const calculated = Math.round(percentage * 75 + 20);
+          return Math.max(15, Math.min(95, calculated));
+        };
+        const getMemColorClass = (b) => (b > 1024*1024*1024 ? 'text-rose-400 font-bold' : b > 500*1024*1024 ? 'text-amber-400' : 'text-emerald-400');
+        const getContainerMemPercent = (b) => ((b / (metrics.value.ram.total || 1)) * 100).toFixed(1);
+        const getDockerIconUrl = (n) => `https://cdn.jsdelivr.net/gh/selfhst/icons/png/${(n||'').split(/[-_]/)[0].toLowerCase()}.png`;
+
+        const fetchMetrics = async () => {
+          const res = await fetch('/api/metrics');
+          metrics.value = await res.json();
+          updateCharts(metrics.value);
+        };
+        const fetchDocker = async () => {
+          try {
+            const res = await fetch('/api/docker/list');
+            const data = await res.json();
+            dockerList.value = data.list || [];
+
+            dockerList.value.forEach(c => {
+              if (!containerHistories.value[c.id]) {
+                containerHistories.value[c.id] = { 
+                  cpu: Array(12).fill(c.cpu), 
+                  mem: Array(12).fill(c.mem)
+                };
+              } else {
+                const hist = containerHistories.value[c.id];
+                hist.cpu.shift(); hist.cpu.push(c.cpu);
+                hist.mem.shift(); hist.mem.push(c.mem);
+              }
+            });
+
+            nextTick(() => lucide.createIcons());
+          } catch(e) {}
+        };
+        const fetchBookmarks = async () => {
+          const res = await fetch('/api/bookmarks');
+          bookmarks.value = await res.json();
+          nextTick(() => lucide.createIcons());
+        };
+        const fetchWolList = async () => {
+          const res = await fetch('/api/wol/list');
+          wolList.value = await res.json();
+          nextTick(() => lucide.createIcons());
+        };
+
+        const openBookmarkModal = (item = null) => {
+          if (item) {
+            isEditingBookmark.value = true;
+            bmForm.value = { ...item };
+          } else {
+            isEditingBookmark.value = false;
+            bmForm.value = { id: Date.now(), name: '', url: 'https://', group: categories.value[0] || '系統', icon: '' };
+          }
+          isBookmarkModalOpen.value = true;
+        };
+
+        const saveBookmark = async () => {
+          if (!bmForm.value.name || !bmForm.value.url) { 
+            showAlert('請填寫完整名稱與網址'); 
+            return; 
+          }
+          const itemToSave = { ...bmForm.value };
+          isBookmarkModalOpen.value = false;
+
+          try {
+            let list = [...bookmarks.value];
+            if (isEditingBookmark.value) {
+              const idx = list.findIndex(b => b.id === itemToSave.id);
+              if (idx !== -1) list[idx] = itemToSave;
+            } else {
+              list.push(itemToSave);
+            }
+            bookmarks.value = list;
+
+            const res = await fetch('/api/bookmarks', { 
+              method: 'POST', 
+              headers: { 'Content-Type': 'application/json' }, 
+              body: JSON.stringify(list) 
+            });
+            const data = await res.json();
+            if (!data.success) {
+              showAlert(data.error || '儲存失敗', '錯誤');
+              await fetchBookmarks();
+            }
+          } catch (e) {
+            showAlert('儲存失敗: ' + e.message, '網路錯誤');
+            await fetchBookmarks();
+          } finally {
+            nextTick(() => lucide.createIcons());
+          }
+        };
+
+        const deleteBookmark = async (id) => {
+          showConfirm('確定要刪除此服務嗎？', async () => {
+            const list = bookmarks.value.filter(b => b.id !== id);
+            await fetch('/api/bookmarks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(list) });
+            bookmarks.value = list;
+          }, '刪除服務', 'danger');
+        };
+
+        const enterBookmarkEdit = () => {
+          bookmarkSnapshot = JSON.parse(JSON.stringify(bookmarks.value));
+          isBookmarkEditMode.value = true;
+          nextTick(() => lucide.createIcons());
+        };
+        const finishBookmarkEdit = async () => {
+          await fetch('/api/bookmarks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(bookmarks.value) });
+          isBookmarkEditMode.value = false;
+          nextTick(() => lucide.createIcons());
+        };
+        const cancelBookmarkEdit = () => {
+          bookmarks.value = JSON.parse(JSON.stringify(bookmarkSnapshot));
+          isBookmarkEditMode.value = false;
+          nextTick(() => lucide.createIcons());
+        };
+
+        const onBookmarkDragStart = (item, e) => {
+          if (!isBookmarkEditMode.value) return;
+          draggedBookmark = item;
+          e.dataTransfer.effectAllowed = 'move';
+        };
+        const onBookmarkDragEnd = () => { draggedBookmark = null; };
+        const onCategoryDragOver = (cat) => {};
+        const onCategoryDragLeave = (cat, e) => {};
+        const onCategoryDrop = (cat, e) => {
+          if (!isBookmarkEditMode.value || !draggedBookmark) return;
+          draggedBookmark.group = cat;
+          draggedBookmark = null;
+        };
+        const onBookmarkDropOnCard = (targetCard, cat, e) => {
+          if (!isBookmarkEditMode.value || !draggedBookmark || draggedBookmark.id === targetCard.id) return;
+          const fromIdx = bookmarks.value.findIndex(b => b.id === draggedBookmark.id);
+          const toIdx = bookmarks.value.findIndex(b => b.id === targetCard.id);
+          if (fromIdx !== -1 && toIdx !== -1) {
+            draggedBookmark.group = cat;
+            const [item] = bookmarks.value.splice(fromIdx, 1);
+            bookmarks.value.splice(toIdx, 0, item);
+          }
+          draggedBookmark = null;
+        };
+        const onBookmarkCardClick = (b) => {
+          if (isBookmarkEditMode.value) openBookmarkModal(b);
+          else window.open(b.url, '_blank');
+        };
+
+        const openWolModal = (item = null) => {
+          scanLanDevices();
+          if (item) {
+            isEditingWol.value = true;
+            wolForm.value = { ...item };
+          } else {
+            isEditingWol.value = false;
+            wolForm.value = { id: Date.now(), name: '', mac: '', ip: '' };
+          }
+          isWolModalOpen.value = true;
+        };
+
+        const scanLanDevices = async () => {
+          try {
+            const res = await fetch('/api/tools/scan-lan');
+            lanDevices.value = await res.json();
+          } catch (e) {}
+        };
+        const onSelectLanDevice = (e) => {
+          if (!e.target.value) return;
+          const item = JSON.parse(e.target.value);
+          wolForm.value.mac = item.mac;
+          wolForm.value.ip = item.ip;
+          if (!wolForm.value.name) wolForm.value.name = '設備-' + item.ip.split('.').pop();
+        };
+
+        const saveWolDevice = async () => {
+          if (!wolForm.value.name || !wolForm.value.mac) { 
+            showAlert('請填寫完整名稱與 MAC'); 
+            return; 
+          }
+          const itemToSave = { ...wolForm.value };
+          isWolModalOpen.value = false;
+
+          try {
+            let list = [...wolList.value];
+            if (isEditingWol.value) {
+              const idx = list.findIndex(w => w.id === itemToSave.id);
+              if (idx !== -1) list[idx] = itemToSave;
+            } else {
+              list.push(itemToSave);
+            }
+            wolList.value = list;
+
+            await fetch('/api/wol/list', { 
+              method: 'POST', 
+              headers: { 'Content-Type': 'application/json' }, 
+              body: JSON.stringify(list) 
+            });
+          } catch (e) {
+            showAlert('儲存失敗: ' + e.message, '錯誤');
+            await fetchWolList();
+          } finally {
+            nextTick(() => lucide.createIcons());
+          }
+        };
+
+        const deleteWolDevice = async (id) => {
+          showConfirm('確定要移除此設備嗎？', async () => {
+            const list = wolList.value.filter(w => w.id !== id);
+            await fetch('/api/wol/list', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(list) });
+            wolList.value = list;
+          }, '移除設備', 'danger');
+        };
+
+        const enterWolEdit = () => {
+          wolSnapshot = JSON.parse(JSON.stringify(wolList.value));
+          isWolEditMode.value = true;
+          nextTick(() => lucide.createIcons());
+        };
+        const finishWolEdit = async () => {
+          await fetch('/api/wol/list', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(wolList.value) });
+          isWolEditMode.value = false;
+          nextTick(() => lucide.createIcons());
+        };
+        const cancelWolEdit = () => {
+          wolList.value = JSON.parse(JSON.stringify(wolSnapshot));
+          isWolEditMode.value = false;
+          nextTick(() => lucide.createIcons());
+        };
+
+        const onWolDragStart = (dev, e) => {
+          if (!isWolEditMode.value) return;
+          draggedWol = dev;
+          e.dataTransfer.effectAllowed = 'move';
+        };
+        const onWolDragEnd = () => { draggedWol = null; };
+        const onWolDrop = (targetDev, e) => {
+          if (!isWolEditMode.value || !draggedWol || draggedWol.id === targetDev.id) return;
+          const fromIdx = wolList.value.findIndex(w => w.id === draggedWol.id);
+          const toIdx = wolList.value.findIndex(w => w.id === targetDev.id);
+          if (fromIdx !== -1 && toIdx !== -1) {
+            const [item] = wolList.value.splice(fromIdx, 1);
+            wolList.value.splice(toIdx, 0, item);
+          }
+          draggedWol = null;
+        };
+        const onWolCardClick = (dev) => {
+          if (isWolEditMode.value) openWolModal(dev);
+        };
+
+        // 遠端喚醒
+        const confirmWol = (dev) => {
+          showConfirm(
+            `確定要對設備【${dev.name}】（MAC: ${dev.mac}）發送遠端喚醒 (WOL) 封包嗎？`,
+            () => triggerWol(dev),
+            '遠端開機確認',
+            'confirm'
+          );
+        };
+
+        const triggerWol = async (dev) => {
+          try {
+            const res = await fetch('/api/tools/wol', { 
+              method: 'POST', 
+              headers: { 'Content-Type': 'application/json' }, 
+              body: JSON.stringify({ mac: dev.mac, ip: dev.ip, name: dev.name }) 
+            });
+            const d = await res.json();
+            showAlert(d.message || d.error || `已向【${dev.name}】(${dev.mac}) 發送遠端喚醒封包`);
+            setTimeout(fetchWolList, 2000);
+            setTimeout(fetchWolList, 5000);
+            setTimeout(fetchWolList, 8000);
+          } catch (e) {
+            showAlert('喚醒失敗: ' + e.message, '錯誤');
+          }
+        };
+
+        // 遠端關機
+        // 透過 WebRTC 探查瀏覽器端的區網 IP。
+        const getLocalIpViaWebRTC = () => {
+          return new Promise((resolve) => {
+            const rtc = new RTCPeerConnection({ iceServers: [] });
+            rtc.createDataChannel('');
+            rtc.createOffer().then(offer => rtc.setLocalDescription(offer)).catch(() => resolve(null));
+
+            let resolved = false;
+            rtc.onicecandidate = (evt) => {
+              if (!evt || !evt.candidate || resolved) return;
+              const ipMatch = /([0-9]{1,3}(\.[0-9]{1,3}){3})/.exec(evt.candidate.candidate);
+              if (ipMatch) {
+                resolved = true;
+                rtc.close();
+                resolve(ipMatch[1]);
+              }
+            };
+
+            // 超時備用
+            setTimeout(() => {
+              if (!resolved) {
+                rtc.close();
+                resolve(null);
+              }
+            }, 1000);
+          });
+        };
+
+        const confirmShutdown = async (dev) => {
+          if (!dev.ip) {
+            showAlert(`設備【${dev.name}】缺少 IP 位址資訊，無法確認授權與發送關機指令。`, '無法執行');
+            return;
+          }
+
+          try {
+            // 關機前先確認目標的 SSH 授權。
+            const checkRes = await fetch('/api/tools/check-auth', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ ip: dev.ip })
+            });
+
+            // 代理中斷時可能回傳 HTML，先以純文字讀取再解析 JSON。
+            const text = await checkRes.text();
+            let checkData;
+            try {
+              checkData = JSON.parse(text);
+            } catch (err) {
+              if (text.includes('<!DOCTYPE') || checkRes.status === 502) {
+                showAlert('伺服器目前連線中斷或正在重啟，請稍後重試。', '連線異常');
+                return;
+              }
+              throw err;
+            }
+
+            if (checkData.authorized) {
+              showConfirm(
+                `確定要遠端關閉設備【${dev.name}】（IP: ${dev.ip}）嗎？此操作將會對該設備送出關機指令。`,
+                () => triggerShutdown(dev),
+                '遠端關機確認',
+                'danger'
+              );
+              return;
+            }
+
+            // 尚未授權時，提供目標主機的設定檔。
+            customDialog.value = {
+              isOpen: true,
+              title: '尚未設定關機授權',
+              message: `設備【${dev.name}】(${dev.ip}) 尚未完成遠端關機授權。\n\n 操作指引：\n• 若您「正在【${dev.name}】前」：請點擊下方【下載授權檔】並以系統管理員身分執行一次即可啟用。\n• 若您「人在其他電腦或手機」：請改用【${dev.name}】本機開啟本系統進行初次設定。`,
+              confirmText: '下載授權檔 (.bat)',
+              cancelText: '我知道了',
+              type: 'confirm',
+              onConfirm: () => {
+                customDialog.value.isOpen = false;
+                window.location.href = `/api/tools/download-bat?ip=${encodeURIComponent(dev.ip)}`;
+              },
+              onCancel: () => {
+                customDialog.value.isOpen = false;
+              }
+            };
+
+          } catch (e) {
+            showAlert('檢查關機授權時發生錯誤: ' + e.message, '網路錯誤');
+          }
+        };
+
+        const triggerShutdown = async (dev) => {
+          try {
+            const res = await fetch('/api/tools/shutdown', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ mac: dev.mac, ip: dev.ip, name: dev.name })
+            });
+            const text = await res.text();
+            let d;
+            try { d = JSON.parse(text); } catch(err) {
+              showAlert('伺服器回應異常，請確認伺服器狀態。', '連線錯誤');
+              return;
+            }
+            if (d.success) {
+              showAlert(d.message || `已成功向設備【${dev.name}】(${dev.ip}) 發送關機指令`);
+            } else {
+              showAlert(d.error || '關機指令傳送失敗', '執行錯誤');
+            }
+            setTimeout(fetchWolList, 3000);
+            setTimeout(fetchWolList, 6000);
+          } catch (e) {
+            showAlert('關機失敗: ' + e.message, '錯誤');
+          }
+        };
+
+		const dockerAction = async (c, action) => {
+          activeMenuId.value = null;
+          const actName = action === 'start' ? '啟動' : action === 'stop' ? '停止' : '重啟';
+          showConfirm(`確定要對容器【${c.name}】執行「${actName}」操作嗎？`, async () => {
+            try {
+              const res = await fetch('/api/docker/action', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ id: c.id, action })
+              });
+              
+              const text = await res.text();
+              let data;
+              try {
+                data = JSON.parse(text);
+              } catch (parseError) {
+                throw new Error('伺服器連線已中斷。若您正在操作目前網頁的容器，此為正常現象，請稍候重整網頁。');
+              }
+
+              if (data.success) {
+                showAlert(data.message || '操作已送出');
+                setTimeout(fetchDocker, 2000);
+              } else {
+                showAlert(data.error || '操作失敗', '執行錯誤');
+              }
+            } catch (e) {
+              showAlert(e.message, '系統提示');
+            }
+          }, '容器電源控制', action === 'stop' ? 'danger' : 'confirm');
+        };
+
+        const viewContainerLog = (c) => {
+          activeMenuId.value = null;
+          window.location.href = `docker-logs.html?id=${c.id}`;
+        };
+
+		const executePing = async () => {
+          const host = (pingHost.value || '').trim();
+          if (!host) {
+            showAlert('請先輸入要檢測的 IP 位址或主機名稱！', '提示');
+            return;
+          }
+          if (isPinging.value) return;
+
+          isPinging.value = true;
+          pingConsoleLines.value = [];
+          pingSummary.value = null;
+
+          pingConsoleLines.value.push(`正在 Ping ${host} 具有 32 位元組的資料:`);
+
+          const delays = [];
+          let received = 0;
+          let lost = 0;
+
+          for (let i = 1; i <= 4; i++) {
+            try {
+              const startTime = Date.now();
+              const res = await fetch('/api/tools/ping', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ host })
+              });
+              const data = await res.json();
+              const costTime = data.time !== undefined && data.time !== null ? data.time : (Date.now() - startTime);
+
+              if (data.alive) {
+                pingConsoleLines.value.push(`來自 ${host} 的回覆: 位元組=32 時間=${costTime}ms TTL=64`);
+                delays.push(costTime);
+                received++;
+              } else {
+                pingConsoleLines.value.push('要求等候逾時。');
+                lost++;
+              }
+            } catch (e) {
+              pingConsoleLines.value.push('要求等候逾時。');
+              lost++;
+            }
+
+            if (i < 4) {
+              await new Promise(r => setTimeout(r, 500));
+            }
+          }
+
+          const lostPercent = Math.round((lost / 4) * 100);
+          const min = delays.length ? Math.min(...delays) : 0;
+          const max = delays.length ? Math.max(...delays) : 0;
+          const avg = delays.length ? Math.round(delays.reduce((a, b) => a + b, 0) / delays.length) : 0;
+
+          pingSummary.value = {
+            host,
+            sent: 4,
+            received,
+            lost,
+            lostPercent,
+            min,
+            max,
+            avg: delays.length ? avg : 0
+          };
+
+          isPinging.value = false;
+        };
+		
+        const toggleMenu = (id) => { activeMenuId.value = activeMenuId.value === id ? null : id; nextTick(() => lucide.createIcons()); };
+		const toggleDockerExpand = () => {
+          isDockerTableExpanded.value = !isDockerTableExpanded.value;
+          nextTick(() => window.lucide.createIcons());
+        };
+        const logout = () => { showConfirm('確定要登出嗎？', () => { window.location.href = '/cdn-cgi/access/logout'; }, '登出確認'); };
+
+        const initCharts = () => {
+          const ctxDisk = document.getElementById('diskChart')?.getContext('2d');
+          if (ctxDisk) {
+            diskChart = new Chart(ctxDisk, {
+              type: 'doughnut',
+              data: { labels: ['已使用', '剩餘可用'], datasets: [{ data: [80, 20], backgroundColor: ['#3b82f6', '#334155'], borderWidth: 0 }] },
+              options: {
+                cutout: '70%', responsive: true, maintainAspectRatio: false,
+                plugins: { legend: { display: false }, tooltip: { callbacks: { label: (ctx) => `${ctx.label}：${formatDynamicBytes(ctx.raw)}` } } }
+              }
+            });
+          }
+
+          const ctxSys = document.getElementById('sysChart')?.getContext('2d');
+          if (ctxSys) {
+            sysChart = new Chart(ctxSys, {
+              type: 'line',
+              data: { labels: Array(maxPoints).fill(''), datasets: [
+                { label: 'CPU', data: Array(maxPoints).fill(0), borderColor: '#38bdf8', borderWidth: 2, tension: 0.3, pointRadius: 2 },
+                { label: 'RAM', data: Array(maxPoints).fill(0), borderColor: '#c084fc', borderWidth: 2, tension: 0.3, pointRadius: 2 }
+              ] },
+              options: {
+                responsive: true, maintainAspectRatio: false,
+                scales: {
+                  y: {
+                    min: 0, max: 100, display: true,
+                    ticks: { color: '#64748b', font: { size: 10 }, callback: v => v + '%' },
+                    grid: { color: 'rgba(255, 255, 255, 0.05)' }
+                  },
+                  x: {
+                    display: true,
+                    ticks: { color: '#64748b', font: { size: 9 }, maxRotation: 0 },
+                    grid: { display: false }
+                  }
+                },
+                plugins: {
+                  legend: { display: false },
+                  tooltip: {
+                    callbacks: {
+                      label: (ctx) => {
+                        if (ctx.datasetIndex === 0) return `CPU：${ctx.raw}%`;
+                        const ramStr = formatDynamicBytes(metrics.value.ram.used);
+                        return `RAM：${ramStr}(${ctx.raw}%)`;
+                      }
+                    }
+                  }
+                }
+              }
+            });
+          }
+
+          const ctxNet = document.getElementById('netChart')?.getContext('2d');
+          if (ctxNet) {
+            netChart = new Chart(ctxNet, {
+              type: 'line',
+              data: { labels: Array(maxPoints).fill(''), datasets: [
+                { label: '下載', data: Array(maxPoints).fill(0), borderColor: '#34d399', borderWidth: 2, tension: 0.3, pointRadius: 2 },
+                { label: '上傳', data: Array(maxPoints).fill(0), borderColor: '#fbbf24', borderWidth: 2, tension: 0.3, pointRadius: 2 }
+              ] },
+              options: {
+                responsive: true, maintainAspectRatio: false,
+                scales: {
+                  y: {
+                    min: 0, display: true,
+                    ticks: { color: '#64748b', font: { size: 10 }, callback: v => formatNetRate(v) },
+                    grid: { color: 'rgba(255, 255, 255, 0.05)' }
+                  },
+                  x: {
+                    display: true,
+                    ticks: { color: '#64748b', font: { size: 9 }, maxRotation: 0 },
+                    grid: { display: false }
+                  }
+                },
+                plugins: { legend: { display: false }, tooltip: { callbacks: { label: (ctx) => `${ctx.dataset.label}：${formatNetRate(ctx.raw)}` } } }
+              }
+            });
+          }
+        };
+
+        const updateCharts = (data) => {
+          const nowStr = new Date().toLocaleTimeString('zh-TW', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+          if (diskChart) { diskChart.data.datasets[0].data = [data.disk.used, data.disk.free]; diskChart.update(); }
+          if (sysChart) {
+            sysChart.data.labels.shift(); sysChart.data.labels.push(nowStr);
+            sysChart.data.datasets[0].data.shift(); sysChart.data.datasets[0].data.push(data.cpu);
+            sysChart.data.datasets[1].data.shift(); sysChart.data.datasets[1].data.push(data.ram.percent);
+            sysChart.update();
+          }
+          if (netChart) {
+            netChart.data.labels.shift(); netChart.data.labels.push(nowStr);
+            netChart.data.datasets[0].data.shift(); netChart.data.datasets[0].data.push(data.network.rx_bytes);
+            netChart.data.datasets[1].data.shift(); netChart.data.datasets[1].data.push(data.network.tx_bytes);
+            netChart.update();
+          }
+        };
+
+        onMounted(async () => {
+          await fetchUserPerm();
+          initCharts();
+          fetchMetrics();
+          fetchDocker();
+          fetchBookmarks();
+          fetchWolList();
+          setInterval(fetchMetrics, 3000);
+          setInterval(fetchDocker, 6000);
+          setInterval(fetchWolList, 3000); 
+          nextTick(() => lucide.createIcons());
+        });
+
+        return {
+          userPerm, isSuperAdmin, containerHistories, metrics, dockerList, bookmarks, wolList, lanDevices,
+          activeMenuId, sortKey, sortDir, isDockerTableExpanded, isDockerCollapsed,
+          isBookmarksCollapsed, isWolCollapsed, isBookmarkEditMode, isWolEditMode,
+          isBookmarkModalOpen, isEditingBookmark, bmForm, iconSearchKeyword,
+          filteredPresetIcons, isIconActive, selectIcon, clearIcon, autoDetectIcon,
+          handleIconUpload, isWolModalOpen, isEditingWol, wolForm, pingHost, isPinging, pingConsoleLines, pingSummary, executePing, pingResult,
+          customDialog, canRead, canWrite, hasTab, userDisplayName, categories, getBookmarksByGroup,
+          displayedContainers, sortedContainers, toggleSort, toggleMenu, toggleDockerExpand, viewContainerLog,
+          dockerAction, confirmWol, triggerWol, confirmShutdown, triggerShutdown, executePing, logout, onBookmarkCardClick,
+          openBookmarkModal, saveBookmark, deleteBookmark, enterBookmarkEdit, finishBookmarkEdit,
+          cancelBookmarkEdit, onBookmarkDragStart, onBookmarkDragEnd, onCategoryDragOver,
+          onCategoryDragLeave, onCategoryDrop, onBookmarkDropOnCard, openWolModal,
+          scanLanDevices, onSelectLanDevice, saveWolDevice, deleteWolDevice, enterWolEdit,
+          finishWolEdit, cancelWolEdit, onWolDragStart, onWolDragEnd, onWolDrop, onWolCardClick,
+          formatDynamicBytes, formatNetRate, getSparklineHeight, getMemColorClass, getContainerMemPercent, getDockerIconUrl,
+          showAlert, showConfirm
+        };
+      }
+    }).component('portal-header', PortalHeader).mount('#app');
+  </script>
+</body>
+</html>

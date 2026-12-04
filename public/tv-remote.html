@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="zh-TW" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>HowardNas Portal - 電視遙控器</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+  <script src="portal-header.js"></script>
+  <style>
+    body { background-color: #0b1120; color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    .glass { background: rgba(30, 41, 59, 0.65); backdrop-filter: blur(14px); border: 1px solid rgba(255, 255, 255, 0.08); }
+    .glass-modal { background: rgba(15, 23, 42, 0.96); backdrop-filter: blur(16px); border: 1px solid rgba(255, 255, 255, 0.12); }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: rgba(15, 23, 42, 0.6); }
+    ::-webkit-scrollbar-thumb { background: rgba(51, 65, 85, 0.8); border-radius: 4px; }
+    /* 避免觸控按鈕觸發雙擊縮放。 */
+	* {
+	  touch-action: manipulation;
+	  -webkit-tap-highlight-color: transparent;
+	}
+  </style>
+</head>
+<body class="min-h-screen p-3 sm:p-6 md:p-8">
+  <div id="app" class="max-w-7xl mx-auto space-y-6">
+
+    <portal-header current-tab="tv_remote"></portal-header>
+
+    <main class="w-full flex justify-center items-start pt-2 sm:pt-6 pb-12">
+      <!-- 電視遙控器 -->
+      <div class="glass p-5 sm:p-8 rounded-[2.5rem] w-full max-w-md shadow-2xl border border-slate-700/60 space-y-6 flex flex-col relative overflow-hidden">
+        
+        <!-- 裝置與電源 -->
+        <div class="flex flex-col gap-3 border-b border-slate-800 pb-4">
+          <div class="flex items-center justify-between">
+            <h2 class="text-xl font-bold text-slate-100 flex items-center gap-2">
+              <i data-lucide="tv" class="w-5 h-5 text-emerald-400"></i>
+              <span>電視遙控器</span>
+            </h2>
+            
+
+            <div class="flex items-center gap-2">
+              <button @click="powerOn" :disabled="!canWrite('tv_remote') || !selectedTv" class="px-2.5 py-1.5 bg-emerald-500/10 hover:bg-emerald-500/20 active:bg-emerald-500/40 text-emerald-400 rounded-xl border border-emerald-500/30 transition shadow-sm cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5 text-xs font-bold" title="電視開機">
+                <i data-lucide="zap" class="w-3.5 h-3.5"></i>
+                <span>開機</span>
+              </button>
+
+              <button @click="powerOff" :disabled="!canWrite('tv_remote') || !selectedTv" class="px-2.5 py-1.5 bg-rose-500/10 hover:bg-rose-500/20 active:bg-rose-500/40 text-rose-400 rounded-xl border border-rose-500/30 transition shadow-sm cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5 text-xs font-bold" title="電視關機">
+                <i data-lucide="power" class="w-3.5 h-3.5"></i>
+                <span>關機</span>
+              </button>
+            </div>
+          </div>
+
+
+          <div class="flex items-center gap-2">
+            <select v-model="activeTvId" @change="saveActiveTv" :disabled="tvList.length === 0" class="flex-1 bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-emerald-500 transition appearance-none cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed font-medium">
+              <option v-if="tvList.length === 0" value="">正在從 Home Assistant 連線電視...</option>
+              <option v-for="tv in tvList" :key="tv.id" :value="tv.id">{{ tv.name }}</option>
+            </select>
+          </div>
+
+          <!-- 狀態標籤 -->
+          <div v-if="selectedTv" class="flex items-center justify-between text-[11px] font-mono text-slate-400 bg-slate-900/60 px-3 py-1.5 rounded-lg border border-slate-800">
+            <span>連線實體：<b class="text-emerald-400">{{ selectedTv.entity_id }}</b></span>
+            <span>狀態：<span :class="selectedTv.state === 'on' ? 'text-emerald-400' : 'text-slate-400'">{{ selectedTv.state === 'on' ? '開啟中' : '關閉中' }}</span></span>
+          </div>
+        </div>
+
+        <!-- 鍵盤文字輸入 -->
+        <div class="space-y-1.5 pb-2">
+          <label class="text-[10px] text-slate-500 font-bold ml-1 uppercase tracking-wider">鍵盤輸入 (傳送文字至電視)</label>
+          <div class="flex gap-2">
+            <input v-model="textInput" @keyup.enter="sendText" placeholder="輸入要搜尋的文字..." :disabled="!canWrite('tv_remote') || !selectedTv" class="w-full bg-slate-900/80 border border-slate-700/80 rounded-xl p-3 text-sm text-slate-200 focus:border-emerald-500 focus:outline-none transition shadow-inner disabled:opacity-60 disabled:cursor-not-allowed">
+            <button @click="sendText" :disabled="!canWrite('tv_remote') || !textInput || !selectedTv" class="px-5 py-3 bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white rounded-xl text-sm font-bold transition disabled:opacity-40 disabled:cursor-not-allowed shadow-md flex-shrink-0 cursor-pointer">
+              <i data-lucide="send" class="w-4 h-4"></i>
+            </button>
+          </div>
+        </div>
+
+        <!-- 方向鍵 -->
+        <div class="flex justify-center py-2 relative">
+          <div class="grid grid-cols-3 gap-2 w-56 h-56 relative z-10">
+            <div></div>
+            <button @click="sendKey(19)" :disabled="!canWrite('tv_remote') || !selectedTv" class="bg-slate-800 hover:bg-slate-700 active:bg-slate-600 disabled:opacity-50 rounded-t-full flex items-center justify-center transition border border-slate-700/80 shadow-lg cursor-pointer"><i data-lucide="chevron-up" class="w-7 h-7 text-slate-300"></i></button>
+            <div></div>
+            
+            <button @click="sendKey(21)" :disabled="!canWrite('tv_remote') || !selectedTv" class="bg-slate-800 hover:bg-slate-700 active:bg-slate-600 disabled:opacity-50 rounded-l-full flex items-center justify-center transition border border-slate-700/80 shadow-lg cursor-pointer"><i data-lucide="chevron-left" class="w-7 h-7 text-slate-300"></i></button>
+            
+            <button @click="sendKey(23)" :disabled="!canWrite('tv_remote') || !selectedTv" class="bg-slate-700 hover:bg-slate-600 active:bg-emerald-500 disabled:opacity-50 rounded-full flex items-center justify-center transition border border-slate-500 shadow-2xl scale-105 z-20 cursor-pointer text-slate-200 active:text-white"><span class="font-black text-sm">OK</span></button>
+            
+            <button @click="sendKey(22)" :disabled="!canWrite('tv_remote') || !selectedTv" class="bg-slate-800 hover:bg-slate-700 active:bg-slate-600 disabled:opacity-50 rounded-r-full flex items-center justify-center transition border border-slate-700/80 shadow-lg cursor-pointer"><i data-lucide="chevron-right" class="w-7 h-7 text-slate-300"></i></button>
+            
+            <div></div>
+            <button @click="sendKey(20)" :disabled="!canWrite('tv_remote') || !selectedTv" class="bg-slate-800 hover:bg-slate-700 active:bg-slate-600 disabled:opacity-50 rounded-b-full flex items-center justify-center transition border border-slate-700/80 shadow-lg cursor-pointer"><i data-lucide="chevron-down" class="w-7 h-7 text-slate-300"></i></button>
+            <div></div>
+          </div>
+          <div class="absolute inset-0 m-auto w-[14.5rem] h-[14.5rem] rounded-full bg-slate-900/40 border border-slate-800 z-0"></div>
+        </div>
+
+        <!-- 返回與首頁 -->
+        <div class="grid grid-cols-2 gap-3 w-full">
+          <button @click="sendKey(4)" :disabled="!canWrite('tv_remote') || !selectedTv" class="py-3.5 bg-slate-800/90 hover:bg-slate-700 active:bg-slate-600 disabled:opacity-50 rounded-2xl flex items-center justify-center gap-2 transition text-sm font-bold text-slate-300 border border-slate-700 cursor-pointer shadow-sm"><i data-lucide="arrow-left" class="w-4 h-4"></i> 返回</button>
+          <button @click="sendKey(3)" :disabled="!canWrite('tv_remote') || !selectedTv" class="py-3.5 bg-slate-800/90 hover:bg-slate-700 active:bg-slate-600 disabled:opacity-50 rounded-2xl flex items-center justify-center gap-2 transition text-sm font-bold text-slate-300 border border-slate-700 cursor-pointer shadow-sm"><i data-lucide="home" class="w-4 h-4"></i> 首頁</button>
+        </div>
+
+        <!-- 音量與播放控制 -->
+        <div class="grid grid-cols-5 gap-2 w-full pt-1">
+          <button @click="sendKey(25)" :disabled="!canWrite('tv_remote') || !selectedTv" class="py-3 bg-slate-800/60 hover:bg-slate-700 active:bg-slate-600 disabled:opacity-50 rounded-xl flex items-center justify-center transition text-slate-400 hover:text-slate-200 border border-slate-700/80 cursor-pointer"><i data-lucide="volume-1" class="w-4 h-4"></i></button>
+          <button @click="sendKey(164)" :disabled="!canWrite('tv_remote') || !selectedTv" class="py-3 bg-slate-800/60 hover:bg-slate-700 active:bg-slate-600 disabled:opacity-50 rounded-xl flex items-center justify-center transition text-slate-400 hover:text-rose-400 border border-slate-700/80 cursor-pointer"><i data-lucide="volume-x" class="w-4 h-4"></i></button>
+          <button @click="sendKey(24)" :disabled="!canWrite('tv_remote') || !selectedTv" class="py-3 bg-slate-800/60 hover:bg-slate-700 active:bg-slate-600 disabled:opacity-50 rounded-xl flex items-center justify-center transition text-slate-400 hover:text-slate-200 border border-slate-700/80 cursor-pointer"><i data-lucide="volume-2" class="w-4 h-4"></i></button>
+          
+          <button @click="sendKey(89)" :disabled="!canWrite('tv_remote') || !selectedTv" class="py-3 bg-slate-800/60 hover:bg-slate-700 active:bg-slate-600 disabled:opacity-50 rounded-xl flex items-center justify-center transition text-amber-500/80 hover:text-amber-400 border border-slate-700/80 ml-2 cursor-pointer"><i data-lucide="rewind" class="w-4 h-4 fill-current"></i></button>
+          <button @click="sendKey(90)" :disabled="!canWrite('tv_remote') || !selectedTv" class="py-3 bg-slate-800/60 hover:bg-slate-700 active:bg-slate-600 disabled:opacity-50 rounded-xl flex items-center justify-center transition text-amber-500/80 hover:text-amber-400 border border-slate-700/80 cursor-pointer"><i data-lucide="fast-forward" class="w-4 h-4 fill-current"></i></button>
+        </div>
+
+        <!-- 串流平台捷徑 -->
+        <div class="pt-4 border-t border-slate-800/80">
+          <label class="text-[10px] text-slate-500 font-bold ml-1 uppercase tracking-wider block mb-2.5">快捷應用程式</label>
+          <div class="grid grid-cols-2 gap-3">
+            <button @click="launchApp('youtube')" :disabled="!canWrite('tv_remote') || !selectedTv" class="py-2.5 bg-slate-800/60 hover:bg-slate-700 border border-slate-700/80 rounded-xl flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed group shadow-sm">
+              <img src="https://cdn.simpleicons.org/youtube/ff0000" class="w-4 h-4 object-contain group-hover:scale-110 transition-transform">
+              <span class="text-xs font-bold text-slate-200">YouTube</span>
+            </button>
+            <button @click="launchApp('netflix')" :disabled="!canWrite('tv_remote') || !selectedTv" class="py-2.5 bg-slate-800/60 hover:bg-slate-700 border border-slate-700/80 rounded-xl flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed group shadow-sm">
+              <img src="https://cdn.simpleicons.org/netflix/e50914" class="w-4 h-4 object-contain group-hover:scale-110 transition-transform">
+              <span class="text-xs font-bold text-slate-200">Netflix</span>
+            </button>
+            
+            <button @click="launchApp('disney')" :disabled="!canWrite('tv_remote') || !selectedTv" class="py-2.5 bg-slate-800/60 hover:bg-slate-700 border border-slate-700/80 rounded-xl flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed group shadow-sm">
+              <img src="https://images.ctfassets.net/usf1vwtuqyxm/6q71Y68v6cQ84yY8Sg8qgI/b22030e43924f7e527d91d0e51b32ae1/disney-plus-icon.png" class="w-5 h-5 object-contain rounded-md group-hover:scale-110 transition-transform" @error="$event.target.src='https://www.google.com/s2/favicons?domain=disneyplus.com&sz=128'">
+              <span class="text-xs font-bold text-slate-200">Disney+</span>
+            </button>
+            
+            <button @click="launchApp('ytmusic')" :disabled="!canWrite('tv_remote') || !selectedTv" class="py-2.5 bg-slate-800/60 hover:bg-slate-700 border border-slate-700/80 rounded-xl flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed group shadow-sm">
+              <img src="https://cdn.simpleicons.org/youtubemusic/ff0000" class="w-4 h-4 object-contain group-hover:scale-110 transition-transform">
+              <span class="text-xs font-bold text-slate-200">YT Music</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </main>
+
+  </div>
+
+  <script>
+    const { createApp, ref, computed, onMounted, nextTick } = Vue;
+
+    createApp({
+      setup() {
+        const cachedAuth = JSON.parse(localStorage.getItem('portal_auth_cache') || 'null');
+        const me = ref(cachedAuth || { email: '', nickname: '', tabs: [], permissions: {} });
+        
+        const tvList = ref([]);
+        const activeTvId = ref(localStorage.getItem('tv_active_id') || '');
+        const textInput = ref('');
+        const isSending = ref(false);
+
+        const isSuperAdmin = computed(() => me.value.isSuperAdmin === true);
+        const hasTab = (tab) => isSuperAdmin.value || me.value.tabs?.includes(tab);
+        const canWrite = (key) => isSuperAdmin.value || me.value.permissions?.[key]?.write === true;
+
+        const selectedTv = computed(() => {
+          if (!tvList.value || tvList.value.length === 0) return null;
+          const found = tvList.value.find(t => t.id === activeTvId.value);
+          return found || tvList.value[0];
+        });
+
+        const fetchMe = async () => {
+          try {
+            const res = await fetch('/api/auth/me');
+            me.value = await res.json();
+            localStorage.setItem('portal_auth_cache', JSON.stringify(me.value));
+            
+            if (!hasTab('tv_remote')) {
+              window.location.href = 'index.html';
+            }
+          } catch(e) {}
+        };
+
+        // 從後端讀取 Home Assistant 中的電視實體
+        const fetchTvList = async () => {
+          try {
+            const res = await fetch('/api/tv/list');
+            tvList.value = await res.json();
+            
+            if (tvList.value.length > 0) {
+              const matched = tvList.value.find(t => t.id === activeTvId.value);
+              if (!matched) {
+                activeTvId.value = tvList.value[0].id;
+                localStorage.setItem('tv_active_id', activeTvId.value);
+              }
+            }
+          } catch(e) {}
+        };
+
+        const saveActiveTv = () => {
+          localStorage.setItem('tv_active_id', activeTvId.value);
+        };
+
+        // 由後端將按鍵與捷徑轉成 Home Assistant 指令。
+        const sendCommand = async (type, command) => {
+          const tv = selectedTv.value;
+          if (!tv || !tv.entity_id) return;
+          if (!canWrite('tv_remote')) return;
+          
+          try {
+            isSending.value = true;
+            await fetch('/api/tv/control', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ type, command, entity_id: tv.entity_id })
+            });
+          } catch(e) {
+            console.error('指令發送失敗:', e);
+          } finally {
+            isSending.value = false;
+          }
+        };
+
+        const powerOn = () => sendCommand('power_on', null);
+        const powerOff = () => sendCommand('power_off', null);
+        const sendKey = (code) => sendCommand('key', code);
+        const launchApp = (app) => sendCommand('launch', app);
+        
+        const sendText = () => {
+          if (!textInput.value.trim()) return;
+          sendCommand('text', textInput.value);
+          textInput.value = '';
+        };
+
+        onMounted(async () => {
+          await fetchMe();
+          await fetchTvList();
+          setInterval(fetchTvList, 5000); // 每 5 秒同步一次電視在線狀態
+          nextTick(() => lucide.createIcons());
+        });
+
+        return {
+          me, isSuperAdmin, canWrite, textInput, isSending,
+          tvList, activeTvId, selectedTv, saveActiveTv,
+          powerOn, powerOff, sendKey, launchApp, sendText
+        };
+      }
+    }).component('portal-header', PortalHeader).mount('#app');
+  </script>
+</body>
+</html>

@@ -1,0 +1,806 @@
+<!DOCTYPE html>
+<html lang="zh-TW" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>HowardNas Portal - Dyson 風扇</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="portal-header.js"></script>
+  <style>
+    body { background-color: #0b1120; color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    .glass { background: rgba(30, 41, 59, 0.65); backdrop-filter: blur(14px); border: 1px solid rgba(255, 255, 255, 0.08); }
+    .glass-card { background: rgba(15, 23, 42, 0.7); backdrop-filter: blur(16px); border: 1px solid rgba(255, 255, 255, 0.08); }
+    .glass-modal { background: rgba(15, 23, 42, 0.98); backdrop-filter: blur(18px); border: 1px solid rgba(255, 255, 255, 0.12); }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: rgba(15, 23, 42, 0.6); }
+    ::-webkit-scrollbar-thumb { background: rgba(51, 65, 85, 0.8); border-radius: 4px; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    /* 避免觸控按鈕觸發雙擊縮放。 */
+	* {
+	  touch-action: manipulation;
+	  -webkit-tap-highlight-color: transparent;
+	}
+  </style>
+</head>
+<body class="min-h-screen p-3 sm:p-6 md:p-8">
+	<div id="app" class="max-w-7xl mx-auto space-y-6">
+
+	<portal-header current-tab="dyson_fan"></portal-header>
+      
+    <!-- 主內容區塊 (受權限控管) -->
+    <main class="space-y-6">
+
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+
+        <!-- 電源與風速 -->
+        <div class="glass-card p-6 rounded-2xl flex flex-col justify-between space-y-4">
+          <div class="flex justify-between items-center border-b border-slate-800 pb-3">
+            <div class="flex items-center gap-2.5">
+              <div class="p-2 bg-blue-500/10 text-blue-400 rounded-xl border border-blue-500/20">
+                <i data-lucide="fan" class="w-6 h-6" :class="isFanOn ? 'animate-spin' : ''"></i>
+              </div>
+              <div>
+                <h3 class="text-base font-bold text-slate-100">風扇電源</h3>
+                <span class="text-xs font-mono" :class="isFanOn ? 'text-emerald-400' : 'text-slate-500'">{{ isFanOn ? '運轉中' : '已關閉' }}</span>
+              </div>
+            </div>
+            <button @click="toggleFan" :disabled="!canWrite('dyson_fan')"
+                    :class="[!canWrite('dyson_fan') ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer', isFanOn ? 'bg-blue-600' : 'bg-slate-700']"
+                    class="relative inline-flex h-7 w-12 items-center rounded-full transition-colors focus:outline-none">
+              <span class="inline-block h-5 w-5 transform rounded-full bg-white transition-transform" :class="isFanOn ? 'translate-x-6' : 'translate-x-1'"></span>
+            </button>
+          </div>
+
+          <!-- 風速調節 -->
+          <div class="space-y-2">
+            <div class="flex justify-between items-center text-xs">
+              <span class="text-slate-400">風速等級</span>
+              <span class="font-bold font-mono text-blue-400 text-sm">{{ fanSpeed }} 段</span>
+            </div>
+            <input type="range" min="1" max="10" v-model="fanSpeed" @change="setFanSpeed(fanSpeed)" :disabled="!canWrite('dyson_fan')"
+                   :class="!canWrite('dyson_fan') ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'"
+                   class="w-full accent-blue-500 bg-slate-800 h-2 rounded-lg">
+          </div>
+
+          <!-- 快捷開關 -->
+          <div class="grid grid-cols-2 gap-2 pt-1">
+            <button @click="toggleNightMode" :disabled="!canWrite('dyson_fan')"
+                    class="p-2.5 rounded-xl border flex items-center justify-center gap-2 transition text-xs"
+                    :class="[!canWrite('dyson_fan') ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer', isNightMode ? 'bg-indigo-600/20 border-indigo-500 text-indigo-300 font-bold' : 'bg-slate-800/80 border-slate-700 text-slate-400 hover:text-slate-200']">
+              <i data-lucide="moon" class="w-4 h-4"></i>
+              <span>夜間模式</span>
+            </button>
+            <button @click="toggleMonitoring" :disabled="!canWrite('dyson_fan')"
+                    class="p-2.5 rounded-xl border flex items-center justify-center gap-2 transition text-xs"
+                    :class="[!canWrite('dyson_fan') ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer', isMonitoring ? 'bg-emerald-600/20 border-emerald-500 text-emerald-300 font-bold' : 'bg-slate-800/80 border-slate-700 text-slate-400 hover:text-slate-200']">
+              <i data-lucide="activity" class="w-4 h-4"></i>
+              <span>持續監控</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 擺頭與角度 -->
+        <div class="glass-card p-6 rounded-2xl flex flex-col justify-between space-y-4">
+          <div class="flex justify-between items-center border-b border-slate-800 pb-3">
+            <div class="flex items-center gap-2.5">
+              <div class="p-2 bg-indigo-500/10 text-indigo-400 rounded-xl border border-indigo-500/20">
+                <i data-lucide="rotate-cw" class="w-6 h-6"></i>
+              </div>
+              <div>
+                <h3 class="text-base font-bold text-slate-100">左右擺頭模式</h3>
+                <span class="text-xs text-indigo-400 font-mono font-bold">{{ isOscillating ? (oscillationMode === 'Custom' ? '自訂角度擺動中' : `${oscillationMode} 擺動中`) : '已停止擺動' }}</span>
+              </div>
+            </div>
+            <!-- 擺動總開關 -->
+            <button @click="toggleOscillationPower" :disabled="!canWrite('dyson_fan')"
+                    class="px-3 py-1 rounded-lg text-xs font-bold border transition"
+                    :class="[!canWrite('dyson_fan') ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer', isOscillating ? 'bg-indigo-600 text-white border-indigo-500 shadow-md' : 'bg-slate-800 text-slate-400 border-slate-700 hover:text-slate-200']">
+              {{ isOscillating ? '擺動中' : '已關閉' }}
+            </button>
+          </div>
+
+          <!-- 擺頭預設快捷角度 -->
+          <div class="space-y-1.5">
+            <div class="text-[11px] text-slate-400">常用擺頭角度切換</div>
+            <div class="grid grid-cols-3 gap-1.5">
+              <button v-for="opt in ['Off', '45', '90', '180', '350', 'Custom']" :key="opt"
+                      @click="setOscillationOption(opt)" :disabled="!canWrite('dyson_fan')"
+                      class="py-1.5 px-2 rounded-lg text-xs border text-center transition select-none"
+                      :class="[!canWrite('dyson_fan') ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer', isOscOptionActive(opt) ? 'bg-indigo-600 border-indigo-400 text-white font-bold shadow-md shadow-indigo-600/30' : 'bg-slate-800/80 border-slate-700 text-slate-300 hover:bg-slate-700']">
+                {{ opt === 'Off' ? '關閉' : opt === 'Custom' ? '自訂模式' : `${opt}°` }}
+              </button>
+            </div>
+          </div>
+
+          <!-- 自訂角度微調滑桿 -->
+          <div class="space-y-2 pt-1 border-t border-slate-800/80 text-xs">
+            <div class="flex justify-between items-center text-slate-400">
+              <span>旋轉範圍 (角度幅度)</span>
+              <span class="font-mono text-indigo-400 font-bold">{{ oscAngle }}°</span>
+            </div>
+            <input type="range" min="0" max="350" v-model="oscAngle" @input="setOscAngle(oscAngle)" :disabled="!canWrite('dyson_fan')"
+                   :class="!canWrite('dyson_fan') ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'"
+                   class="w-full accent-indigo-500 bg-slate-800 h-1.5 rounded-lg">
+
+            <div class="flex justify-between items-center text-slate-400 pt-1">
+              <span>中心朝向 (中央基準角度)</span>
+              <span class="font-mono text-indigo-400 font-bold">{{ oscCenterAngle }}°</span>
+            </div>
+            <input type="range" min="0" max="359" v-model="oscCenterAngle" @input="setOscCenterAngle(oscCenterAngle)" :disabled="!canWrite('dyson_fan')"
+                   :class="!canWrite('dyson_fan') ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'"
+                   class="w-full accent-indigo-500 bg-slate-800 h-1.5 rounded-lg">
+          </div>
+        </div>
+
+        <!-- 溫度控制 -->
+        <div class="glass-card p-6 rounded-2xl flex flex-col justify-between space-y-4">
+          <div class="flex justify-between items-center border-b border-slate-800 pb-3">
+            <div class="flex items-center gap-2.5">
+              <div class="p-2 rounded-xl border" :class="hvacMode === 'heat' ? 'bg-amber-500/10 text-amber-400 border-amber-500/20' : 'bg-cyan-500/10 text-cyan-400 border-cyan-500/20'">
+                <i :data-lucide="hvacMode === 'heat' ? 'flame' : 'wind'" class="w-6 h-6"></i>
+              </div>
+              <div>
+                <h3 class="text-base font-bold text-slate-100">冷暖溫控</h3>
+                <span class="text-xs font-mono font-bold" :class="hvacMode === 'heat' ? 'text-amber-400' : 'text-cyan-400'">{{ hvacMode === 'heat' ? '暖氣模式 (加熱中)' : '冷風/送風模式' }}</span>
+              </div>
+            </div>
+            <button @click="toggleHvacMode" :disabled="!canWrite('dyson_fan')"
+                    class="px-3 py-1.5 rounded-lg text-xs font-bold border transition"
+                    :class="[!canWrite('dyson_fan') ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer', hvacMode === 'heat' ? 'bg-amber-600 hover:bg-amber-500 text-white border-amber-500' : 'bg-slate-800 hover:bg-slate-700 text-cyan-300 border-slate-700']">
+              切換為 {{ hvacMode === 'heat' ? '冷風' : '暖氣' }}
+            </button>
+          </div>
+
+          <div class="flex items-center justify-around py-1">
+            <div class="text-center">
+              <div class="text-[11px] text-slate-400">目前室溫</div>
+              <div class="text-3xl font-black font-mono text-slate-100 mt-1">{{ currentTemp }}°C</div>
+            </div>
+            <div class="h-10 border-r border-slate-800"></div>
+            <div class="text-center">
+              <div class="text-[11px] text-slate-400">暖氣目標溫度</div>
+              <div class="text-3xl font-black font-mono text-amber-400 mt-1">{{ targetTemp }}°C</div>
+            </div>
+          </div>
+
+          <div class="space-y-1.5" v-if="hvacMode === 'heat'">
+            <div class="flex justify-between items-center text-xs text-slate-400">
+              <span>設定暖氣目標溫度</span>
+              <span class="font-mono text-amber-400 font-bold">{{ targetTemp }}°C</span>
+            </div>
+            <input type="range" min="18" max="35" v-model="targetTemp" @change="setTargetTemp(targetTemp)" :disabled="!canWrite('dyson_fan')"
+                   :class="!canWrite('dyson_fan') ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'"
+                   class="w-full accent-amber-500 bg-slate-800 h-2 rounded-lg">
+          </div>
+          <div v-else class="text-xs text-slate-500 text-center py-2 bg-slate-900/50 rounded-lg">
+            目前為冷風/送風模式，不加熱
+          </div>
+        </div>
+
+        <!-- 定時關機與排程 -->
+        <div class="glass-card p-6 rounded-2xl flex flex-col justify-between space-y-4">
+          <div class="flex justify-between items-center border-b border-slate-800 pb-3">
+            <div class="flex items-center gap-2.5">
+              <div class="p-2 bg-teal-500/10 text-teal-400 rounded-xl border border-teal-500/20">
+                <i data-lucide="timer" class="w-6 h-6"></i>
+              </div>
+              <div>
+                <h3 class="text-base font-bold text-slate-100">睡眠定時關機</h3>
+                <span class="text-xs font-mono text-teal-400 font-bold">{{ sleepTimer > 0 ? `預定 ${sleepTimer} 分鐘後關機` : '未設定定時' }}</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="space-y-1.5">
+            <div class="text-[11px] text-slate-400">常用快捷定時</div>
+            <div class="grid grid-cols-3 gap-1.5">
+              <button v-for="t in [{l:'關閉', v:0}, {l:'15分鐘', v:15}, {l:'30分鐘', v:30}, {l:'1小時', v:60}, {l:'2小時', v:120}, {l:'4小時', v:240}]" :key="t.v"
+                      @click="setSleepTimer(t.v)" :disabled="!canWrite('dyson_fan')"
+                      class="py-1.5 px-2 rounded-lg text-xs border text-center transition select-none"
+                      :class="[!canWrite('dyson_fan') ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer', sleepTimer === t.v ? 'bg-teal-600 border-teal-400 text-white font-bold shadow-md shadow-teal-600/30' : 'bg-slate-800/80 border-slate-700 text-slate-300 hover:bg-slate-700']">
+                {{ t.l }}
+              </button>
+            </div>
+          </div>
+
+          <div class="pt-2 border-t border-slate-800/80 space-y-2">
+            <div class="flex justify-between items-center text-xs text-slate-400">
+              <span>自訂關機時間</span>
+              <span class="font-mono text-teal-400 font-bold">{{ sleepTimer }} 分鐘 (約 {{ (sleepTimer / 60).toFixed(1) }} 小時)</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <input type="range" min="0" max="540" step="5" v-model="sleepTimer" @change="setSleepTimer(sleepTimer)" :disabled="!canWrite('dyson_fan')"
+                     :class="!canWrite('dyson_fan') ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'"
+                     class="w-full accent-teal-500 bg-slate-800 h-2 rounded-lg">
+              <div class="flex items-center gap-1 flex-shrink-0">
+                <input type="number" min="0" max="540" v-model.number="customTimerInput" placeholder="分鐘" :disabled="!canWrite('dyson_fan')"
+                       class="w-16 bg-slate-800 border border-slate-700 rounded-lg px-2 py-1 text-xs text-slate-200 text-center font-mono focus:border-teal-500 focus:outline-none disabled:opacity-50">
+                <button @click="applyCustomTimer" :disabled="!canWrite('dyson_fan')"
+                        :class="!canWrite('dyson_fan') ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'"
+                        class="px-2.5 py-1 bg-teal-600 hover:bg-teal-500 text-white rounded-lg text-xs font-bold transition">
+                  設定
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="p-3 bg-slate-900/80 rounded-xl border border-slate-800 space-y-1.5 text-xs">
+            <div class="text-[11px] font-bold text-slate-300 flex items-center gap-1.5">
+              <i data-lucide="calendar" class="w-3.5 h-3.5 text-teal-400"></i> 排程運作狀態
+            </div>
+            <div class="flex justify-between text-slate-400">
+              <span>預約排程功能：</span>
+              <span class="font-bold" :class="scheduleState === '已啟用' ? 'text-emerald-400' : 'text-slate-200'">{{ scheduleState }}</span>
+            </div>
+            <div class="flex justify-between text-slate-400">
+              <span>預約排程事件：</span>
+              <span class="font-bold" :class="scheduledEvents === '排程進行中' ? 'text-teal-400' : 'text-slate-300'">{{ scheduledEvents }}</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 濾網狀態 -->
+        <div class="glass-card p-6 rounded-2xl flex flex-col justify-between space-y-4">
+          <div class="flex items-center gap-2.5 border-b border-slate-800 pb-3">
+            <div class="p-2 bg-emerald-500/10 text-emerald-400 rounded-xl border border-emerald-500/20">
+              <i data-lucide="shield-check" class="w-6 h-6"></i>
+            </div>
+            <div>
+              <h3 class="text-base font-bold text-slate-100">濾網健康與壽命</h3>
+              <span class="text-xs text-slate-400">清淨效能正常運作中</span>
+            </div>
+          </div>
+
+          <div class="space-y-3">
+            <div class="space-y-1">
+              <div class="flex justify-between text-xs">
+                <span class="text-slate-400">HEPA 濾網剩餘壽命</span>
+                <span class="font-bold font-mono text-emerald-400">{{ hepaLife }}%</span>
+              </div>
+              <div class="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
+                <div class="bg-emerald-500 h-2 rounded-full transition-all duration-500" :style="{ width: hepaLife + '%' }"></div>
+              </div>
+            </div>
+
+            <div class="space-y-1">
+              <div class="flex justify-between text-xs">
+                <span class="text-slate-400">活性碳濾網剩餘壽命</span>
+                <span class="font-bold font-mono text-emerald-400">{{ carbonLife }}%</span>
+              </div>
+              <div class="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
+                <div class="bg-emerald-500 h-2 rounded-full transition-all duration-500" :style="{ width: carbonLife + '%' }"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="text-[11px] text-slate-500 p-2 bg-slate-900/50 rounded-lg">
+            當濾網壽命低於 10% 時，建議及時更換原廠清淨濾網。
+          </div>
+        </div>
+
+        <!-- 空氣品質 -->
+        <div class="glass-card p-6 rounded-2xl flex flex-col justify-between space-y-3">
+          <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+            <div class="flex items-center gap-2">
+              <i data-lucide="sparkles" class="w-5 h-5 text-amber-400"></i>
+              <h3 class="text-base font-bold text-slate-100">空氣品質總覽</h3>
+            </div>
+            <span class="px-2 py-0.5 rounded text-xs font-bold"
+                  :class="aqiCategoryText === '優良' ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'bg-amber-500/20 text-amber-400 border border-amber-500/30'">
+              等級: {{ aqiCategoryText }}
+            </span>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2 text-xs">
+            <div class="p-2.5 bg-slate-900/80 rounded-xl border border-slate-800">
+              <span class="text-slate-500 block text-[10px]">空氣品質指數 (AQI)</span>
+              <span class="font-bold font-mono text-slate-100 text-lg">{{ aqiValue }}</span>
+            </div>
+            <div class="p-2.5 bg-slate-900/80 rounded-xl border border-slate-800">
+              <span class="text-slate-500 block text-[10px]">室內相對濕度</span>
+              <span class="font-bold font-mono text-blue-400 text-lg">{{ humidityValue }}%</span>
+            </div>
+            <div class="p-2.5 bg-slate-900/80 rounded-xl border border-slate-800">
+              <span class="text-slate-500 block text-[10px]">揮發性有機物 (VOC)</span>
+              <span class="font-bold font-mono text-teal-400 text-sm">{{ vocValue }} mg/m³</span>
+            </div>
+            <div class="p-2.5 bg-slate-900/80 rounded-xl border border-slate-800">
+              <span class="text-slate-500 block text-[10px]">二氧化氮 (NO2)</span>
+              <span class="font-bold font-mono text-purple-400 text-sm">{{ no2Value }} µg/m³</span>
+            </div>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- 即時空氣監控趨勢圖表 -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div class="glass p-5 rounded-2xl space-y-3">
+          <div class="flex justify-between items-center">
+            <h3 class="text-sm font-bold text-slate-200 flex items-center gap-2">
+              <i data-lucide="cloud-rain" class="w-4 h-4 text-sky-400"></i> PM2.5 / PM10 即時監測趨勢 (µg/m³)
+            </h3>
+            <span class="text-xs text-slate-400 font-mono">PM2.5: <b class="text-sky-400">{{ pm25Value }}</b> | PM10: <b class="text-teal-400">{{ pm10Value }}</b></span>
+          </div>
+          <div class="h-52 w-full"><canvas id="pmChart"></canvas></div>
+        </div>
+
+        <div class="glass p-5 rounded-2xl space-y-3">
+          <div class="flex justify-between items-center">
+            <h3 class="text-sm font-bold text-slate-200 flex items-center gap-2">
+              <i data-lucide="thermometer" class="w-4 h-4 text-amber-400"></i> 室內溫度與濕度即時變化
+            </h3>
+            <span class="text-xs text-slate-400 font-mono">溫度: <b class="text-amber-400">{{ currentTemp }}°C</b> | 濕度: <b class="text-blue-400">{{ humidityValue }}%</b></span>
+          </div>
+          <div class="h-52 w-full"><canvas id="tempHumChart"></canvas></div>
+        </div>
+      </div>
+
+    </main>
+
+    <!-- 共用提示視窗 -->
+    <div v-if="customDialog.isOpen" class="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+      <div class="glass-modal p-6 rounded-2xl max-w-sm w-full space-y-4 border border-slate-700 shadow-2xl">
+        <div class="flex items-center gap-3">
+          <div class="p-2 rounded-xl" :class="customDialog.type === 'danger' ? 'bg-rose-500/20 text-rose-400' : 'bg-amber-500/20 text-amber-400'">
+            <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+          </div>
+          <h3 class="text-base font-bold text-slate-100">{{ customDialog.title }}</h3>
+        </div>
+        <p class="text-sm text-slate-300 leading-relaxed whitespace-pre-wrap">{{ customDialog.message }}</p>
+        <div class="flex justify-end gap-2 pt-2">
+          <button v-if="customDialog.cancelText" @click="customDialog.onCancel" class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs transition">
+            {{ customDialog.cancelText }}
+          </button>
+          <button @click="customDialog.onConfirm" class="px-4 py-2 rounded-lg text-xs font-medium transition text-white"
+                  :class="customDialog.type === 'danger' ? 'bg-rose-600 hover:bg-rose-500' : 'bg-blue-600 hover:bg-blue-500'">
+            {{ customDialog.confirmText }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    const { createApp, ref, computed, onMounted, nextTick } = Vue;
+
+    createApp({
+      setup() {
+        const cachedAuth = JSON.parse(localStorage.getItem('portal_auth_cache') || 'null');
+        const me = ref(cachedAuth || { email: '', nickname: '', tabs: [], permissions: {} });
+        
+        const entities = ref({});
+        const temperature = ref(0);
+        const maxPoints = 15;
+
+        // 風扇狀態參數
+        const isFanOn = ref(false);
+        const fanSpeed = ref(1);
+        const isOscillating = ref(false);
+        const isNightMode = ref(false);
+        const isMonitoring = ref(false);
+
+        // 擺頭與角度
+        const oscillationMode = ref('Off');
+        const oscAngle = ref(0);
+        const oscCenterAngle = ref(180);
+        const oscHighAngle = ref(180);
+        const oscLowAngle = ref(180);
+
+        // 定時與排程
+        const sleepTimer = ref(0);
+        const customTimerInput = ref(null);
+        const scheduleStateRaw = ref('off');
+        const scheduledEventsRaw = ref('disabled');
+
+        // 溫控參數
+        const hvacMode = ref('off');
+        const currentTemp = ref(25);
+        const targetTemp = ref(22);
+
+        // 濾網與環境指數
+        const hepaLife = ref(100);
+        const carbonLife = ref(100);
+        const aqiValue = ref(10);
+        const aqiCategoryRaw = ref('Good');
+        const humidityValue = ref(50);
+        const pm25Value = ref(1);
+        const pm10Value = ref(1);
+        const vocValue = ref('0.01');
+        const no2Value = ref(0);
+
+        let pmChart = null, tempHumChart = null;
+
+        // 自訂全域彈窗
+        const customDialog = ref({
+          isOpen: false, title: '', message: '', confirmText: '確定', cancelText: '取消', type: 'info', onConfirm: null, onCancel: null
+        });
+
+        const showAlert = (message, title = '系統提示', onConfirmCallback = null) => {
+          customDialog.value = {
+            isOpen: true, title, message, confirmText: '好', cancelText: '', type: 'info',
+            onConfirm: () => {
+              customDialog.value.isOpen = false;
+              if (onConfirmCallback) onConfirmCallback();
+            },
+            onCancel: null
+          };
+        };
+
+        const showConfirm = (message, onConfirm, title = '確認操作', type = 'confirm') => {
+          customDialog.value = {
+            isOpen: true, title, message, confirmText: '確定', cancelText: '取消', type,
+            onConfirm: () => { customDialog.value.isOpen = false; if (onConfirm) onConfirm(); },
+            onCancel: () => { customDialog.value.isOpen = false; }
+          };
+        };
+
+        // 權限判斷
+        const isSuperAdmin = computed(() => me.value.isSuperAdmin === true);
+        const hasTab = (tab) => isSuperAdmin.value || me.value.tabs?.includes(tab);
+        const canRead = (key) => isSuperAdmin.value || me.value.permissions?.[key]?.read === true;
+        // 控制權限與頁籤可見性分開判斷。
+        const canWrite = (key) => isSuperAdmin.value || me.value.permissions?.[key]?.write === true;
+
+        const userDisplayName = computed(() => {
+          const email = me.value.email || '';
+          const nick = (me.value.nickname || '').trim();
+          return nick ? `${email} (${nick})` : email;
+        });
+
+        const scheduleState = computed(() => {
+          const v = String(scheduleStateRaw.value).toLowerCase();
+          if (['disabled', 'off', 'false', '關閉'].includes(v)) return '已停用';
+          if (['enabled', 'on', 'true', '開啟', 'active'].includes(v)) return '已啟用';
+          return scheduleStateRaw.value;
+        });
+
+        const scheduledEvents = computed(() => {
+          const v = String(scheduledEventsRaw.value).toLowerCase();
+          if (['disabled', 'off', 'none', '無'].includes(v)) return '無預約事件';
+          if (['enabled', 'active', 'on', 'true'].includes(v)) return '排程進行中';
+          return scheduledEventsRaw.value;
+        });
+
+        const aqiCategoryText = computed(() => {
+          const v = String(aqiCategoryRaw.value).toLowerCase();
+          if (['good', '良好', '優良'].includes(v)) return '優良';
+          if (['moderate', '普通', '普通中等'].includes(v)) return '普通';
+          if (['poor', '差', '不佳'].includes(v)) return '不佳';
+          if (['very poor', '極差'].includes(v)) return '極差';
+          return aqiCategoryRaw.value;
+        });
+
+        const isOscOptionActive = (opt) => {
+          const current = String(oscillationMode.value).replace('°', '').toLowerCase();
+          const target = String(opt).replace('°', '').toLowerCase();
+          return isOscillating.value && current === target;
+        };
+
+        // 載入目前帳號並確認頁籤存取權限。
+        const fetchMe = async () => {
+          try {
+            const res = await fetch('/api/auth/me');
+            me.value = await res.json();
+            localStorage.setItem('portal_auth_cache', JSON.stringify(me.value));
+            
+            if (!hasTab('dyson_fan')) {
+              showAlert('您沒有訪問 Dyson 風扇的權限', '權限不足', () => {
+                window.location.href = 'index.html';
+              });
+            }
+          } catch(e) {}
+        };
+
+        const fetchTemp = async () => {
+          try {
+            const res = await fetch('/api/metrics');
+            const data = await res.json();
+            temperature.value = data.temperature || 42;
+          } catch(e) {}
+        };
+
+        const fetchStatus = async () => {
+          try {
+            const res = await fetch('/api/dyson/status');
+            const data = await res.json();
+            if (data.success) {
+              entities.value = data.entities;
+              parseEntities();
+            }
+          } catch (e) {}
+        };
+
+        const findEntity = (domain, keywords) => {
+          return Object.values(entities.value).find(e => {
+            if (!e.entity_id.startsWith(domain + '.')) return false;
+            const eid = e.entity_id.toLowerCase();
+            const fn = (e.attributes?.friendly_name || '').toLowerCase();
+            return keywords.some(k => eid.includes(k.toLowerCase()) || fn.includes(k.toLowerCase()));
+          });
+        };
+
+        const parseEntities = () => {
+          const fanEnt = findEntity('fan', ['dyson', '風扇']);
+          if (fanEnt) {
+            isFanOn.value = fanEnt.state === 'on';
+            fanSpeed.value = fanEnt.attributes?.percentage ? Math.round(fanEnt.attributes.percentage / 10) : 1;
+            isOscillating.value = !!fanEnt.attributes?.oscillating;
+          }
+
+          const oscSelect = findEntity('select', ['oscillation', '擺頭']);
+          if (oscSelect) oscillationMode.value = oscSelect.state;
+
+          const angleEnt = findEntity('number', ['oscillation_angle', '擺頭角度']);
+          if (angleEnt) oscAngle.value = Number(angleEnt.state);
+
+          const centerEnt = findEntity('number', ['center_angle', '中心角度']);
+          if (centerEnt) oscCenterAngle.value = Number(centerEnt.state);
+
+          const highEnt = findEntity('number', ['high_angle', '終點角度', '上限角度']);
+          if (highEnt) oscHighAngle.value = Number(highEnt.state);
+
+          const lowEnt = findEntity('number', ['low_angle', '起點角度', '下限角度']);
+          if (lowEnt) oscLowAngle.value = Number(lowEnt.state);
+
+          const timerEnt = findEntity('number', ['sleep_timer', 'timer', '定時']);
+          if (timerEnt) sleepTimer.value = Number(timerEnt.state);
+
+          const schedEnt = findEntity('sensor', ['schedule', '排程']);
+          if (schedEnt) scheduleStateRaw.value = schedEnt.state;
+
+          const schedEventEnt = findEntity('sensor', ['scheduled_events', '排程事件']);
+          if (schedEventEnt) scheduledEventsRaw.value = schedEventEnt.state;
+
+          const climateEnt = findEntity('climate', ['dyson', '溫控', '空調']);
+          if (climateEnt) {
+            hvacMode.value = climateEnt.state;
+            currentTemp.value = climateEnt.attributes?.current_temperature || 25;
+            targetTemp.value = climateEnt.attributes?.temperature || 22;
+          }
+
+          const nightEnt = findEntity('switch', ['night_mode', '夜間']);
+          if (nightEnt) isNightMode.value = nightEnt.state === 'on';
+
+          const monEnt = findEntity('switch', ['continuous_monitoring', '持續監控']);
+          if (monEnt) isMonitoring.value = monEnt.state === 'on';
+
+          const getSensorVal = (kws, def = 0) => {
+            const ent = findEntity('sensor', kws);
+            return ent ? ent.state : def;
+          };
+
+          hepaLife.value = getSensorVal(['hepa'], 73);
+          carbonLife.value = getSensorVal(['carbon'], 73);
+          aqiValue.value = getSensorVal(['air_quality_index', '空氣品質指數'], 15);
+          aqiCategoryRaw.value = getSensorVal(['air_quality_category', '空氣品質等級'], 'Good');
+          humidityValue.value = getSensorVal(['humidity', '濕度'], 48);
+          pm25Value.value = getSensorVal(['pm25', 'pm2.5'], 1);
+          pm10Value.value = getSensorVal(['pm10'], 1);
+          vocValue.value = getSensorVal(['voc'], '0.01');
+          no2Value.value = getSensorVal(['no2'], 0);
+
+          updateCharts();
+        };
+
+        // 在送出 Home Assistant 指令前檢查控制權限。
+        const callHAService = async (domain, service, serviceData) => {
+          if (!canWrite('dyson_fan')) {
+            showAlert('您目前僅有檢視權限，無權操作或修改 Dyson 設備設定', '操作受限');
+            return;
+          }
+
+          try {
+            const res = await fetch('/api/dyson/control', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ domain, service, serviceData })
+            });
+            const d = await res.json();
+            if (d.success) setTimeout(fetchStatus, 600);
+            else showAlert(d.error || '控制命令執行失敗', '錯誤');
+          } catch(e) { showAlert('發送命令失敗: ' + e.message, '網路錯誤'); }
+        };
+
+        // 各項控制操作
+        const toggleFan = () => {
+          if (!canWrite('dyson_fan')) { showAlert('您目前僅有檢視權限，無法開關風扇', '操作受限'); return; }
+          const fanEnt = findEntity('fan', ['dyson', '風扇']);
+          if (!fanEnt) return;
+          isFanOn.value = !isFanOn.value;
+          callHAService('fan', isFanOn.value ? 'turn_on' : 'turn_off', { entity_id: fanEnt.entity_id });
+        };
+
+        const setFanSpeed = (speed) => {
+          if (!canWrite('dyson_fan')) { showAlert('您目前僅有檢視權限，無法調整風速', '操作受限'); return; }
+          const fanEnt = findEntity('fan', ['dyson', '風扇']);
+          if (!fanEnt) return;
+          fanSpeed.value = speed;
+          callHAService('fan', 'set_percentage', { entity_id: fanEnt.entity_id, percentage: speed * 10 });
+        };
+
+        const toggleOscillationPower = () => {
+          if (!canWrite('dyson_fan')) { showAlert('您目前僅有檢視權限，無法變更擺動狀態', '操作受限'); return; }
+          const fanEnt = findEntity('fan', ['dyson', '風扇']);
+          if (!fanEnt) return;
+          isOscillating.value = !isOscillating.value;
+          callHAService('fan', 'oscillate', { entity_id: fanEnt.entity_id, oscillating: isOscillating.value });
+        };
+
+        const setOscillationOption = (opt) => {
+          if (!canWrite('dyson_fan')) { showAlert('您目前僅有檢視權限，無法變更擺頭模式', '操作受限'); return; }
+          const oscSelect = findEntity('select', ['oscillation', '擺頭']);
+          const fanEnt = findEntity('fan', ['dyson', '風扇']);
+          if (!oscSelect) return;
+
+          oscillationMode.value = opt;
+          isOscillating.value = opt !== 'Off';
+
+          const options = oscSelect.attributes?.options || [];
+          let targetOpt = options.find(o => String(o).replace('°', '') === String(opt).replace('°', ''));
+          if (!targetOpt) targetOpt = opt;
+
+          callHAService('select', 'select_option', { entity_id: oscSelect.entity_id, option: targetOpt });
+
+          if (opt === 'Off') {
+            if (fanEnt) callHAService('fan', 'oscillate', { entity_id: fanEnt.entity_id, oscillating: false });
+          } else {
+            if (fanEnt) callHAService('fan', 'oscillate', { entity_id: fanEnt.entity_id, oscillating: true });
+          }
+        };
+
+        const setOscAngle = (val) => {
+          if (!canWrite('dyson_fan')) return;
+          const angleEnt = findEntity('number', ['oscillation_angle', '擺頭角度']);
+          if (!angleEnt) return;
+          oscAngle.value = val;
+          callHAService('number', 'set_value', { entity_id: angleEnt.entity_id, value: Number(val) });
+        };
+
+        const setOscCenterAngle = (val) => {
+          if (!canWrite('dyson_fan')) return;
+          const centerEnt = findEntity('number', ['center_angle', '中心角度']);
+          if (!centerEnt) return;
+          oscCenterAngle.value = val;
+          callHAService('number', 'set_value', { entity_id: centerEnt.entity_id, value: Number(val) });
+        };
+
+        const setSleepTimer = (minutes) => {
+          if (!canWrite('dyson_fan')) { showAlert('您目前僅有檢視權限，無法設定定時', '操作受限'); return; }
+          const timerEnt = findEntity('number', ['sleep_timer', 'timer', '定時']);
+          if (!timerEnt) return;
+          sleepTimer.value = Number(minutes);
+          callHAService('number', 'set_value', { entity_id: timerEnt.entity_id, value: Number(minutes) });
+        };
+
+        const applyCustomTimer = () => {
+          if (!canWrite('dyson_fan')) { showAlert('您目前僅有檢視權限，無法設定定時', '操作受限'); return; }
+          if (customTimerInput.value === null || customTimerInput.value < 0) return;
+          setSleepTimer(customTimerInput.value);
+        };
+
+        const toggleNightMode = () => {
+          if (!canWrite('dyson_fan')) { showAlert('您目前僅有檢視權限，無法切換夜間模式', '操作受限'); return; }
+          const nightEnt = findEntity('switch', ['night_mode', '夜間']);
+          if (!nightEnt) return;
+          isNightMode.value = !isNightMode.value;
+          callHAService('switch', isNightMode.value ? 'turn_on' : 'turn_off', { entity_id: nightEnt.entity_id });
+        };
+
+        const toggleMonitoring = () => {
+          if (!canWrite('dyson_fan')) { showAlert('您目前僅有檢視權限，無法切換持續監控', '操作受限'); return; }
+          const monEnt = findEntity('switch', ['continuous_monitoring', '持續監控']);
+          if (!monEnt) return;
+          isMonitoring.value = !isMonitoring.value;
+          callHAService('switch', isMonitoring.value ? 'turn_on' : 'turn_off', { entity_id: monEnt.entity_id });
+        };
+
+        const toggleHvacMode = () => {
+          if (!canWrite('dyson_fan')) { showAlert('您目前僅有檢視權限，無法切換冷暖模式', '操作受限'); return; }
+          const climateEnt = findEntity('climate', ['dyson', '溫控']);
+          if (!climateEnt) return;
+          hvacMode.value = hvacMode.value === 'heat' ? 'fan_only' : 'heat';
+          callHAService('climate', 'set_hvac_mode', { entity_id: climateEnt.entity_id, hvac_mode: hvacMode.value });
+        };
+
+        const setTargetTemp = (temp) => {
+          if (!canWrite('dyson_fan')) { showAlert('您目前僅有檢視權限，無法調整目標溫度', '操作受限'); return; }
+          const climateEnt = findEntity('climate', ['dyson', '溫控']);
+          if (!climateEnt) return;
+          targetTemp.value = temp;
+          callHAService('climate', 'set_temperature', { entity_id: climateEnt.entity_id, temperature: Number(temp) });
+        };
+
+        const initCharts = () => {
+          const times = Array(maxPoints).fill('');
+
+          const ctxPM = document.getElementById('pmChart')?.getContext('2d');
+          if (ctxPM) {
+            pmChart = new Chart(ctxPM, {
+              type: 'line',
+              data: {
+                labels: [...times],
+                datasets: [
+                  { label: 'PM2.5', data: Array(maxPoints).fill(1), borderColor: '#38bdf8', borderWidth: 2, tension: 0.3, pointRadius: 2 },
+                  { label: 'PM10', data: Array(maxPoints).fill(1), borderColor: '#2dd4bf', borderWidth: 2, tension: 0.3, pointRadius: 2 }
+                ]
+              },
+              options: {
+                responsive: true, maintainAspectRatio: false,
+                scales: { y: { min: 0, grid: { color: 'rgba(255,255,255,0.05)' } }, x: { grid: { display: false } } },
+                plugins: { legend: { display: false } }
+              }
+            });
+          }
+
+          const ctxTH = document.getElementById('tempHumChart')?.getContext('2d');
+          if (ctxTH) {
+            tempHumChart = new Chart(ctxTH, {
+              type: 'line',
+              data: {
+                labels: [...times],
+                datasets: [
+                  { label: '溫度 (°C)', data: Array(maxPoints).fill(25), borderColor: '#fbbf24', borderWidth: 2, tension: 0.3, pointRadius: 2 },
+                  { label: '濕度 (%)', data: Array(maxPoints).fill(50), borderColor: '#60a5fa', borderWidth: 2, tension: 0.3, pointRadius: 2 }
+                ]
+              },
+              options: {
+                responsive: true, maintainAspectRatio: false,
+                scales: { y: { grid: { color: 'rgba(255,255,255,0.05)' } }, x: { grid: { display: false } } },
+                plugins: { legend: { display: false } }
+              }
+            });
+          }
+        };
+
+        const updateCharts = () => {
+          const now = new Date().toLocaleTimeString('zh-TW', { hour12: false });
+          if (pmChart) {
+            pmChart.data.labels.shift(); pmChart.data.labels.push(now);
+            pmChart.data.datasets[0].data.shift(); pmChart.data.datasets[0].data.push(Number(pm25Value.value));
+            pmChart.data.datasets[1].data.shift(); pmChart.data.datasets[1].data.push(Number(pm10Value.value));
+            pmChart.update();
+          }
+          if (tempHumChart) {
+            tempHumChart.data.labels.shift(); tempHumChart.data.labels.push(now);
+            tempHumChart.data.datasets[0].data.shift(); tempHumChart.data.datasets[0].data.push(Number(currentTemp.value));
+            tempHumChart.data.datasets[1].data.shift(); tempHumChart.data.datasets[1].data.push(Number(humidityValue.value));
+            tempHumChart.update();
+          }
+        };
+
+        const logout = () => {
+          showConfirm('確定要登出嗎？', () => { window.location.href = '/cdn-cgi/access/logout'; }, '登出確認');
+        };
+
+        onMounted(async () => {
+          await fetchMe();
+          fetchTemp();
+          initCharts();
+          await fetchStatus();
+          setInterval(fetchStatus, 3500);
+          nextTick(() => lucide.createIcons());
+        });
+
+        return {
+          me, isSuperAdmin, hasTab, canRead, canWrite, userDisplayName, temperature,
+          isFanOn, fanSpeed, isOscillating, isNightMode, isMonitoring,
+          oscillationMode, oscAngle, oscCenterAngle, oscHighAngle, oscLowAngle,
+          sleepTimer, customTimerInput, scheduleState, scheduledEvents,
+          hvacMode, currentTemp, targetTemp, hepaLife, carbonLife,
+          aqiValue, aqiCategoryText, humidityValue, pm25Value, pm10Value, vocValue, no2Value,
+          customDialog, showAlert, showConfirm,
+          isOscOptionActive, toggleFan, setFanSpeed, toggleOscillationPower, setOscillationOption,
+          setOscAngle, setOscCenterAngle, setSleepTimer, applyCustomTimer, toggleNightMode,
+          toggleMonitoring, toggleHvacMode, setTargetTemp, logout
+        };
+      }
+    }).component('portal-header', PortalHeader).mount('#app');
+  </script>
+</body>
+</html>

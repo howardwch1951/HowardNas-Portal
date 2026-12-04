@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="zh-TW" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>HowardNas Portal - Docker Log</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+  <script src="portal-header.js"></script>
+  <style>
+    body { background-color: #0b1120; color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    .glass { background: rgba(30, 41, 59, 0.65); backdrop-filter: blur(14px); border: 1px solid rgba(255, 255, 255, 0.08); }
+    .glass-modal { background: rgba(15, 23, 42, 0.98); backdrop-filter: blur(18px); border: 1px solid rgba(255, 255, 255, 0.12); }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: rgba(15, 23, 42, 0.6); }
+    ::-webkit-scrollbar-thumb { background: rgba(51, 65, 85, 0.8); border-radius: 4px; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    /* 避免觸控按鈕觸發雙擊縮放。 */
+	* {
+	  touch-action: manipulation;
+	  -webkit-tap-highlight-color: transparent;
+	}
+  </style>
+</head>
+<body class="min-h-screen p-3 sm:p-6 md:p-8">
+	<div id="app" class="max-w-7xl mx-auto space-y-6">
+
+	<portal-header current-tab="docker_log"></portal-header>      
+
+    <!-- 容器日誌 -->
+    <main class="glass p-4 sm:p-6 rounded-2xl space-y-4">
+      
+      <!-- 日誌工具列 -->
+      <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-slate-700/60 pb-3">
+        <div class="flex items-center gap-2.5">
+          <!-- 手機版選單切換按鈕 (小螢幕顯示) -->
+          <button @click="isDrawerOpen = true" class="lg:hidden px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg text-xs flex items-center gap-1.5 transition">
+            <i data-lucide="menu" class="w-4 h-4"></i>
+            <span>選取容器/日誌</span>
+          </button>
+          
+          <h2 class="text-lg sm:text-xl font-bold text-slate-100 flex items-center gap-2">
+            <i data-lucide="terminal" class="w-5 h-5 text-indigo-400"></i>
+            <span>{{ activeTargetTitle }}</span>
+          </h2>
+        </div>
+
+        <div class="flex items-center gap-2 w-full sm:w-auto justify-end flex-wrap">
+          <input v-model="filterKeyword" placeholder="過濾關鍵字..." class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1 text-xs text-slate-200 font-mono w-36 sm:w-48 focus:outline-none focus:border-indigo-500">
+          
+          <button @click="isAutoScroll = !isAutoScroll" class="px-2.5 py-1 rounded-lg text-xs border transition flex items-center gap-1"
+                  :class="isAutoScroll ? 'bg-indigo-600/30 border-indigo-500 text-indigo-300' : 'bg-slate-800 border-slate-700 text-slate-400'">
+            <i data-lucide="arrow-down-to-line" class="w-3.5 h-3.5"></i>
+            <span>即時滾動</span>
+          </button>
+          
+          <button @click="refreshActiveLogs" :disabled="isLogLoading" class="px-3 py-1 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-medium flex items-center gap-1.5 transition cursor-pointer">
+            <i data-lucide="rotate-cw" :class="isLogLoading ? 'animate-spin' : ''" class="w-3.5 h-3.5"></i>
+            <span>刷新</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 日誌主體排版 -->
+      <div class="grid grid-cols-1 lg:grid-cols-4 gap-4 relative">
+        
+        <!-- 桌面版容器選單 -->
+        <div class="hidden lg:block lg:col-span-1 bg-slate-900/60 p-3 rounded-xl border border-slate-700/60 max-h-[700px] overflow-y-auto space-y-3 select-none">
+          
+
+          <button @click="selectAllContainers"
+                  :class="activeMode === 'all' ? 'bg-indigo-600 text-white font-bold shadow-lg shadow-indigo-600/30' : 'bg-slate-800/80 text-slate-300 hover:bg-slate-750'"
+                  class="w-full text-left p-2.5 rounded-lg text-xs flex items-center justify-between transition cursor-pointer border border-slate-700/60">
+            <div class="flex items-center gap-2">
+              <i data-lucide="layers" class="w-4 h-4 text-amber-400"></i>
+              <span>查看全部容器日誌</span>
+            </div>
+            <span class="text-[10px] px-1.5 py-0.2 rounded bg-black/40">{{ totalContainerCount }}</span>
+          </button>
+
+
+          <div v-for="(containers, stackName) in dockerGroups" :key="stackName" class="space-y-1.5 pt-1">
+            <div class="flex items-center justify-between text-xs font-bold text-slate-400 px-1">
+              <span class="truncate flex items-center gap-1.5 text-[11px] uppercase tracking-wider text-slate-400">
+                <i data-lucide="folder-git-2" class="w-3.5 h-3.5 text-indigo-400"></i> {{ stackName }}
+              </span>
+              <button @click="selectStack(stackName, containers)" 
+                      class="text-[10px] text-indigo-400 hover:text-indigo-300 hover:underline cursor-pointer"
+                      :class="activeMode === 'stack' && activeStackName === stackName ? 'font-bold text-white bg-indigo-600 px-1.5 py-0.5 rounded' : ''">
+                整組日誌
+              </button>
+            </div>
+
+            <div class="space-y-1 pl-1">
+              <button v-for="c in containers" :key="c.id" @click="selectSingleContainer(c)"
+                      :class="activeMode === 'single' && selectedContainer && selectedContainer.id === c.id ? 'bg-blue-600 text-white font-bold' : 'bg-slate-800/60 text-slate-300 hover:bg-slate-750'"
+                      class="w-full text-left p-2 rounded-lg text-xs flex items-center justify-between transition truncate cursor-pointer">
+                <div class="flex items-center gap-1.5 truncate mr-2">
+                  <span class="w-2 h-2 rounded-full flex-shrink-0" :style="{ backgroundColor: getContainerColor(c.name) }"></span>
+                  <span class="truncate">{{ c.name }}</span>
+                </div>
+                <span :class="c.state === 'running' ? 'bg-emerald-400' : 'bg-rose-400'" class="w-1.5 h-1.5 rounded-full flex-shrink-0"></span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 日誌輸出 -->
+        <div class="lg:col-span-3 bg-[#0a0f1d] p-3 sm:p-4 rounded-xl border border-slate-800 font-mono text-xs flex flex-col justify-between h-[700px] shadow-2xl">
+          
+          <div class="flex justify-between items-center text-slate-400 border-b border-slate-800/80 pb-2 mb-2 select-none text-[11px]">
+            <div class="flex items-center gap-2 truncate">
+              <span>檢視模式：<b class="text-indigo-400">{{ activeTargetTitle }}</b></span>
+              <span v-if="isLogLoading" class="text-amber-400 animate-pulse text-[10px]">載入中...</span>
+            </div>
+            <div class="text-slate-500 whitespace-nowrap">共 {{ filteredLines.length }} 行</div>
+          </div>
+
+
+          <div id="logTerminal" class="flex-1 overflow-y-auto leading-relaxed select-text p-1 space-y-1 font-mono text-xs text-slate-300">
+            <div v-if="filteredLines.length === 0" class="text-slate-500 italic p-3 text-center">
+              {{ isLogLoading ? '正在讀取容器日誌...' : '暫無相符的日誌記錄...' }}
+            </div>
+
+            <div v-for="(item, idx) in filteredLines" :key="idx" class="flex items-start gap-2 hover:bg-slate-800/50 p-0.5 rounded transition">
+              <!-- 台灣時區時間 (yyyy-MM-dd HH:mm:ss.fff) -->
+              <span v-if="item.formattedTime" class="text-slate-500 select-none flex-shrink-0 text-[11px] font-mono">
+                {{ item.formattedTime }}
+              </span>
+
+              <!-- 合併日誌時顯示容器來源。 -->
+              <div v-if="activeMode !== 'single' && item.containerName" class="flex items-center gap-1 flex-shrink-0 select-none">
+                <span class="w-2 h-2 rounded-full" :style="{ backgroundColor: getContainerColor(item.containerName) }"></span>
+                <span class="px-1.5 py-0.2 rounded text-[10px] font-semibold text-slate-300 bg-slate-800/80 border border-slate-700/60 max-w-[120px] truncate">
+                  {{ item.containerName }}
+                </span>
+              </div>
+
+
+              <span class="flex-1 text-slate-200 break-all leading-relaxed" v-html="item.messageHtml"></span>
+            </div>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- 行動版容器選單 -->
+      <div v-if="isDrawerOpen" class="fixed inset-0 z-50 flex lg:hidden">
+        <!-- 點擊旁邊空白處關閉 -->
+        <div class="fixed inset-0 bg-black/75 backdrop-blur-sm transition-opacity" @click="isDrawerOpen = false"></div>
+
+        <!-- 懸浮選單本體 -->
+        <div class="relative w-72 max-w-[80vw] bg-slate-900 border-r border-slate-800 h-full p-4 flex flex-col justify-between shadow-2xl z-10 overflow-y-auto">
+          <div class="space-y-3">
+            <div class="flex justify-between items-center border-b border-slate-800 pb-3">
+              <h3 class="text-sm font-bold text-slate-100 flex items-center gap-2">
+                <i data-lucide="boxes" class="w-4 h-4 text-indigo-400"></i> 選取檢視容器
+              </h3>
+              <!-- 點擊叉叉關閉 -->
+              <button @click="isDrawerOpen = false" class="p-1 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white">
+                <i data-lucide="x" class="w-4 h-4"></i>
+              </button>
+            </div>
+
+            <!-- 選擇所有容器 -->
+            <button @click="selectAllContainers(); isDrawerOpen = false"
+                    :class="activeMode === 'all' ? 'bg-indigo-600 text-white font-bold' : 'bg-slate-800/80 text-slate-300'"
+                    class="w-full text-left p-2.5 rounded-lg text-xs flex items-center justify-between transition cursor-pointer">
+              <div class="flex items-center gap-2">
+                <i data-lucide="layers" class="w-4 h-4 text-amber-400"></i>
+                <span>查看全部容器日誌</span>
+              </div>
+              <span class="text-[10px] px-1.5 py-0.2 rounded bg-black/40">{{ totalContainerCount }}</span>
+            </button>
+
+            <!-- 選擇 Stack 與單一容器 -->
+            <div v-for="(containers, stackName) in dockerGroups" :key="stackName" class="space-y-1.5 pt-1">
+              <div class="flex items-center justify-between text-xs font-bold text-slate-400">
+                <span class="truncate text-[11px] uppercase tracking-wider text-slate-400">{{ stackName }}</span>
+                <button @click="selectStack(stackName, containers); isDrawerOpen = false" 
+                        class="text-[10px] text-indigo-400 hover:underline">
+                  整組日誌
+                </button>
+              </div>
+
+              <div class="space-y-1 pl-1">
+                <button v-for="c in containers" :key="c.id" @click="selectSingleContainer(c); isDrawerOpen = false"
+                        :class="activeMode === 'single' && selectedContainer && selectedContainer.id === c.id ? 'bg-blue-600 text-white font-bold' : 'bg-slate-800/60 text-slate-300'"
+                        class="w-full text-left p-2 rounded-lg text-xs flex items-center justify-between transition truncate cursor-pointer">
+                  <div class="flex items-center gap-1.5 truncate mr-2">
+                    <span class="w-2 h-2 rounded-full flex-shrink-0" :style="{ backgroundColor: getContainerColor(c.name) }"></span>
+                    <span class="truncate">{{ c.name }}</span>
+                  </div>
+                  <span :class="c.state === 'running' ? 'bg-emerald-400' : 'bg-rose-400'" class="w-1.5 h-1.5 rounded-full flex-shrink-0"></span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </main>
+
+    <!-- 自訂全域警告/確認彈窗 -->
+    <div v-if="customDialog.isOpen" class="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+      <div class="glass-modal p-6 rounded-2xl max-w-sm w-full space-y-4 border border-slate-700 shadow-2xl">
+        <div class="flex items-center gap-3">
+          <div class="p-2 rounded-xl" :class="customDialog.type === 'danger' ? 'bg-rose-500/20 text-rose-400' : 'bg-amber-500/20 text-amber-400'">
+            <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+          </div>
+          <h3 class="text-base font-bold text-slate-100">{{ customDialog.title }}</h3>
+        </div>
+        <p class="text-sm text-slate-300 leading-relaxed whitespace-pre-wrap">{{ customDialog.message }}</p>
+        <div class="flex justify-end gap-2 pt-2">
+          <button v-if="customDialog.cancelText" @click="customDialog.onCancel" class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs transition">
+            {{ customDialog.cancelText }}
+          </button>
+          <button @click="customDialog.onConfirm" class="px-4 py-2 rounded-lg text-xs font-medium transition text-white"
+                  :class="customDialog.type === 'danger' ? 'bg-rose-600 hover:bg-rose-500' : 'bg-blue-600 hover:bg-blue-500'">
+            {{ customDialog.confirmText }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    const { createApp, ref, computed, onMounted, nextTick } = Vue;
+
+    createApp({
+      setup() {
+        const cachedAuth = JSON.parse(localStorage.getItem('portal_auth_cache') || 'null');
+        const me = ref(cachedAuth || { email: '', nickname: '', tabs: [] });
+        
+        const dockerGroups = ref({});
+        const temperature = ref(0);
+        
+        // 檢視模式: 'single' (單容器), 'stack' (整組 Stack), 'all' (全部容器)
+        const activeMode = ref('single');
+        const selectedContainer = ref(null);
+        const activeStackName = ref('');
+        const activeStackContainers = ref([]);
+        
+        const allLogLines = ref([]);
+        const isLogLoading = ref(false);
+        const isAutoScroll = ref(true);
+        const filterKeyword = ref('');
+        const isDrawerOpen = ref(false); // 手機端抽屜開關
+
+        const customDialog = ref({
+          isOpen: false, title: '', message: '', confirmText: '確定', cancelText: '取消', type: 'info', onConfirm: null, onCancel: null
+        });
+
+        const showAlert = (message, title = '系統提示', onConfirmCallback = null) => {
+          customDialog.value = {
+            isOpen: true, title, message, confirmText: '好', cancelText: '', type: 'info',
+            onConfirm: () => { customDialog.value.isOpen = false; if (onConfirmCallback) onConfirmCallback(); },
+            onCancel: null
+          };
+        };
+
+        const showConfirm = (message, onConfirm, title = '確認操作', type = 'confirm') => {
+          customDialog.value = {
+            isOpen: true, title, message, confirmText: '確定', cancelText: '取消', type,
+            onConfirm: () => { customDialog.value.isOpen = false; if (onConfirm) onConfirm(); },
+            onCancel: () => { customDialog.value.isOpen = false; }
+          };
+        };
+
+        const isSuperAdmin = computed(() => me.value.isSuperAdmin === true);
+        const canRead = (key) => isSuperAdmin.value || me.value.permissions?.[key]?.read === true;
+        const hasTab = (tab) => isSuperAdmin.value || me.value.tabs?.includes(tab);
+
+        const userDisplayName = computed(() => {
+          const email = me.value.email || '';
+          const nick = (me.value.nickname || '').trim();
+          return nick ? `${email} (${nick})` : email;
+        });
+
+        const totalContainerCount = computed(() => {
+          let cnt = 0;
+          for (const list of Object.values(dockerGroups.value)) cnt += list.length;
+          return cnt;
+        });
+
+        const activeTargetTitle = computed(() => {
+          if (activeMode.value === 'all') return `全部容器日誌 (${totalContainerCount.value} 個)`;
+          if (activeMode.value === 'stack') return `Stack：${activeStackName.value} (${activeStackContainers.value.length} 個容器)`;
+          return selectedContainer.value ? selectedContainer.value.name : '尚未選取容器';
+        });
+
+        // 由容器名稱產生固定的顏色標籤。
+        const COLOR_PALETTE = ['#38bdf8', '#34d399', '#f472b6', '#fbbf24', '#a78bfa', '#2dd4bf', '#fb923c', '#e879f9', '#4ade80', '#60a5fa'];
+        const getContainerColor = (name) => {
+          if (!name) return '#94a3b8';
+          let hash = 0;
+          for (let i = 0; i < name.length; i++) hash = name.charCodeAt(i) + ((hash << 5) - hash);
+          const index = Math.abs(hash) % COLOR_PALETTE.length;
+          return COLOR_PALETTE[index];
+        };
+
+        // 轉換為台灣時區 yyyy-MM-dd HH:mm:ss.fff
+        const formatTaiwanWithMs = (dInput) => {
+          try {
+            const d = (dInput instanceof Date) ? dInput : new Date(dInput);
+            if (isNaN(d.getTime())) return null;
+            const parts = new Intl.DateTimeFormat('zh-TW', {
+              timeZone: 'Asia/Taipei',
+              year: 'numeric', month: '2-digit', day: '2-digit',
+              hour: '2-digit', minute: '2-digit', second: '2-digit',
+              hour12: false
+            }).formatToParts(d);
+            const m = {};
+            parts.forEach(p => m[p.type] = p.value);
+            const ms = String(d.getMilliseconds()).padStart(3, '0');
+            return `${m.year}-${m.month}-${m.day} ${m.hour}:${m.minute}:${m.second}.${ms}`;
+          } catch(e) { return null; }
+        };
+
+        // 解析單行日誌：轉換外部時間戳、日誌內部時間戳，並支援 ANSI 色碼高亮
+        const parseLine = (rawLine, cName) => {
+          if (!rawLine || !rawLine.trim()) return null;
+          let raw = rawLine;
+          let formattedTime = null;
+          let timestamp = 0;
+
+          // 解析 Docker 加在行首的時間戳。
+          const isoMatch = raw.match(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\s*/);
+          if (isoMatch) {
+            const dt = new Date(isoMatch[1]);
+            timestamp = dt.getTime();
+            formattedTime = formatTaiwanWithMs(dt);
+            raw = raw.substring(isoMatch[0].length);
+          }
+
+          // 將日誌內文的美式日期轉為台灣時間。
+          raw = raw.replace(/\b(\d{1,2}\/\d{1,2}\/\d{4},\s*\d{1,2}:\d{2}:\d{2}\s*(?:AM|PM|am|pm))\b/g, (match) => {
+            const parsed = new Date(match);
+            return !isNaN(parsed.getTime()) ? (formatTaiwanWithMs(parsed) || match) : match;
+          });
+
+          // 將日誌內文的 ISO 時間轉為台灣時間。
+          raw = raw.replace(/\b(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\b/g, (match) => {
+            const parsed = new Date(match);
+            return !isNaN(parsed.getTime()) ? (formatTaiwanWithMs(parsed) || match) : match;
+          });
+
+          // 先跳脫日誌文字，再插入上色用的 HTML。
+          let msgHtml = raw.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+          // ANSI 色碼
+          msgHtml = msgHtml.replace(/(?:\x1b\[|\[)(\d+(?:;\d+)*)m/g, (match, code) => {
+            if (code === '32') return '<span class="text-emerald-400 font-semibold">';
+            if (code === '33') return '<span class="text-amber-400 font-semibold">';
+            if (code === '31') return '<span class="text-rose-400 font-semibold">';
+            if (code === '36') return '<span class="text-cyan-400 font-semibold">';
+            if (code === '0' || code === '39') return '</span>';
+            return '';
+          });
+
+          // 日誌等級高亮
+          msgHtml = msgHtml.replace(/(\bLOG\b)/g, '<span class="text-emerald-400 font-bold">$1</span>')
+                           .replace(/(\bWARN\b|\bWARNING\b)/g, '<span class="text-amber-400 font-bold">$1</span>')
+                           .replace(/(\bERROR\b|\bFATAL\b)/g, '<span class="text-rose-400 font-bold">$1</span>')
+                           .replace(/(\bINFO\b)/g, '<span class="text-sky-400 font-bold">$1</span>');
+
+          return {
+            containerName: cName,
+            formattedTime,
+            timestamp: timestamp || Date.now(),
+            rawText: raw,
+            messageHtml: msgHtml
+          };
+        };
+
+        const filteredLines = computed(() => {
+          const kw = (filterKeyword.value || '').trim().toLowerCase();
+          if (!kw) return allLogLines.value;
+          return allLogLines.value.filter(l => (l.rawText || '').toLowerCase().includes(kw) || (l.containerName || '').toLowerCase().includes(kw));
+        });
+
+        // 讀取單一容器日誌
+        const fetchContainerLog = async (c) => {
+          try {
+            const res = await fetch(`/api/docker/logs/${c.id}`);
+            const data = await res.json();
+            const raw = data.logs || '';
+            return raw.split('\n').map(l => parseLine(l, c.name)).filter(Boolean);
+          } catch(e) { return []; }
+        };
+
+        // 單一容器
+        const selectSingleContainer = async (c) => {
+          activeMode.value = 'single';
+          selectedContainer.value = c;
+          await refreshActiveLogs();
+        };
+
+        // Compose 專案
+        const selectStack = async (stackName, containers) => {
+          activeMode.value = 'stack';
+          activeStackName.value = stackName;
+          activeStackContainers.value = containers;
+          await refreshActiveLogs();
+        };
+
+        // 全部容器
+        const selectAllContainers = async () => {
+          activeMode.value = 'all';
+          await refreshActiveLogs();
+        };
+
+        // 重新載入日誌
+        const refreshActiveLogs = async () => {
+          isLogLoading.value = true;
+          try {
+            if (activeMode.value === 'single' && selectedContainer.value) {
+              allLogLines.value = await fetchContainerLog(selectedContainer.value);
+            } else if (activeMode.value === 'stack') {
+              const promises = activeStackContainers.value.map(c => fetchContainerLog(c));
+              const results = await Promise.all(promises);
+              const merged = results.flat();
+              merged.sort((a, b) => a.timestamp - b.timestamp);
+              allLogLines.value = merged.slice(-300); // 保留最新 300 筆
+            } else if (activeMode.value === 'all') {
+              let allContainers = [];
+              for (const list of Object.values(dockerGroups.value)) allContainers = allContainers.concat(list);
+              const promises = allContainers.map(c => fetchContainerLog(c));
+              const results = await Promise.all(promises);
+              const merged = results.flat();
+              merged.sort((a, b) => a.timestamp - b.timestamp);
+              allLogLines.value = merged.slice(-400); // 全部聚合保留最新 400 筆
+            }
+
+            if (isAutoScroll.value) {
+              nextTick(() => {
+                const terminal = document.getElementById('logTerminal');
+                if (terminal) terminal.scrollTop = terminal.scrollHeight;
+              });
+            }
+          } finally {
+            isLogLoading.value = false;
+          }
+        };
+
+        const fetchMe = async () => {
+          const res = await fetch('/api/auth/me');
+          me.value = await res.json();
+          localStorage.setItem('portal_auth_cache', JSON.stringify(me.value));
+          if (!hasTab('docker_log')) {
+            showAlert('您沒有訪問 Docker Log 的權限', '權限不足', () => { window.location.href = 'index.html'; });
+          }
+        };
+
+        const fetchTemp = async () => {
+          try {
+            const res = await fetch('/api/metrics');
+            const data = await res.json();
+            temperature.value = data.temperature || 42;
+          } catch(e) {}
+        };
+
+        const fetchDockerList = async () => {
+          const res = await fetch('/api/docker/list');
+          const data = await res.json();
+          dockerGroups.value = data.groups || {};
+          
+          const urlParams = new URLSearchParams(window.location.search);
+          const targetId = urlParams.get('id');
+          let matched = null;
+          if (targetId) {
+            for (const list of Object.values(dockerGroups.value)) {
+              matched = list.find(c => c.id === targetId || c.id.startsWith(targetId));
+              if (matched) break;
+            }
+          }
+          if (matched) selectSingleContainer(matched);
+          else {
+            const firstGroup = Object.values(dockerGroups.value)[0];
+            if (firstGroup && firstGroup.length > 0) selectSingleContainer(firstGroup[0]);
+          }
+          nextTick(() => lucide.createIcons());
+        };
+
+        const logout = () => {
+          showConfirm('確定要登出嗎？', () => { window.location.href = '/cdn-cgi/access/logout'; }, '登出確認');
+        };
+
+        onMounted(async () => {
+          await fetchMe();
+          fetchTemp();
+          await fetchDockerList();
+          nextTick(() => lucide.createIcons());
+        });
+
+        return {
+          me, isSuperAdmin, canRead, hasTab, userDisplayName, temperature,
+          dockerGroups, totalContainerCount, activeMode, selectedContainer, activeStackName,
+          activeTargetTitle, allLogLines, filteredLines, isLogLoading, isAutoScroll,
+          filterKeyword, isDrawerOpen, customDialog, getContainerColor,
+          selectSingleContainer, selectStack, selectAllContainers, refreshActiveLogs, logout
+        };
+      }
+    }).component('portal-header', PortalHeader).mount('#app');
+  </script>
+</body>
+</html>

@@ -1,0 +1,573 @@
+<!DOCTYPE html>
+<html lang="zh-TW" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>HowardNas Portal - 權限管理系統</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+  <script src="portal-header.js"></script>
+  <style>
+    body { background-color: #0b1120; color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    .glass { background: rgba(30, 41, 59, 0.65); backdrop-filter: blur(14px); border: 1px solid rgba(255, 255, 255, 0.08); }
+    .glass-modal { background: rgba(15, 23, 42, 0.98); backdrop-filter: blur(18px); border: 1px solid rgba(255, 255, 255, 0.12); }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: rgba(15, 23, 42, 0.6); }
+    ::-webkit-scrollbar-thumb { background: rgba(51, 65, 85, 0.8); border-radius: 4px; }
+	.no-scrollbar::-webkit-scrollbar { display: none; }
+	.no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+	* { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+  </style>
+</head>
+<body class="min-h-screen p-3 sm:p-6 md:p-8">
+	<div id="app" class="max-w-7xl mx-auto space-y-6">
+
+	<portal-header current-tab="admin_perm"></portal-header>
+      
+    <main class="glass p-6 rounded-2xl space-y-6">
+      <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-slate-700/60 pb-4">
+        <div>
+          <h2 class="text-xl font-bold text-slate-100 flex items-center gap-2">
+            <i data-lucide="users" class="w-6 h-6 text-blue-400"></i> 帳號與權限管理
+          </h2>
+        </div>
+        <button @click="openAddAccountModal" class="px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-medium flex items-center gap-1.5 shadow-lg shadow-blue-600/20 transition">
+          <i data-lucide="user-plus" class="w-4 h-4"></i> 新增帳號
+        </button>
+      </div>
+
+      <div class="overflow-x-auto rounded-xl border border-slate-700/60 bg-slate-900/40">
+        <table class="w-full text-left text-sm min-w-[700px]">
+          <thead class="bg-slate-800/70 text-slate-400 text-xs select-none border-b border-slate-700/60">
+            <tr>
+              <th class="py-3 px-4">E-mail</th>
+              <th class="py-3 px-4">暱稱</th>
+              <th class="py-3 px-4">顯示畫面</th>
+              <th class="py-3 px-4 text-right">權限與帳號操作</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-800/80">
+            <tr v-for="acc in accounts" :key="acc.email" class="hover:bg-slate-800/40 transition">
+              <td class="py-3 px-4 font-mono font-medium text-slate-200">
+                <div class="flex items-center gap-2">
+                  <i data-lucide="mail" class="w-4 h-4 text-slate-500"></i>
+                  <span>{{ acc.email }}</span>
+                  <span v-if="acc.isSuperAdmin" class="bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[10px] px-1.5 py-0.2 rounded font-bold">超級管理員</span>
+                </div>
+              </td>
+              <td class="py-3 px-4 text-slate-300">{{ acc.nickname || '—' }}</td>
+              <td class="py-3 px-4">
+                <div class="flex gap-1.5 flex-wrap">
+                  <span v-for="tab in getVisibleTabs(acc.tabs)" :key="tab" class="px-2 py-0.5 rounded text-[10px] font-bold"
+                        :class="tab === 'admin_perm' ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30' : 'bg-blue-500/20 text-blue-400 border border-blue-500/30'">
+                    {{ tabNameMap[tab] || tab }}
+                  </span>
+                </div>
+              </td>
+              <td class="py-3 px-4 text-right space-x-2 whitespace-nowrap">
+                <button v-if="!acc.isSuperAdmin" @click="openPermConfigModal(acc)" class="px-2.5 py-1 bg-indigo-600/30 hover:bg-indigo-600 text-indigo-300 hover:text-white rounded-lg text-xs font-medium transition">
+                  設定權限
+                </button>
+                <button @click="openEditAccountModal(acc)" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs transition">
+                  編輯
+                </button>
+                <button v-if="!acc.isSuperAdmin" @click="deleteAccount(acc.email)" class="px-2.5 py-1 bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white rounded-lg text-xs transition">
+                  刪除
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </main>
+
+    <!-- 新增帳號視窗 -->
+    <div v-if="isAddModalOpen" class="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+      <div class="glass-modal p-6 rounded-2xl max-w-md w-full space-y-4">
+        <h3 class="text-lg font-bold text-slate-100 flex items-center gap-2">
+          <i data-lucide="user-plus" class="w-5 h-5 text-blue-400"></i> 新增帳號
+        </h3>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">E-mail (必填)</label>
+          <input v-model="addForm.email" placeholder="name@example.invalid" class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2.5 text-sm text-slate-200 font-mono">
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">暱稱 (選填)</label>
+          <input v-model="addForm.nickname" placeholder="例如: 管理員" class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2.5 text-sm text-slate-200">
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button @click="isAddModalOpen = false" class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs">取消</button>
+          <button @click="submitAddAccount" :disabled="isSubmitting" class="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-medium">確認新增</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 編輯帳號視窗 -->
+    <div v-if="isEditModalOpen" class="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+      <div class="glass-modal p-6 rounded-2xl max-w-md w-full space-y-4">
+        <h3 class="text-lg font-bold text-slate-100 flex items-center gap-2">
+          <i data-lucide="edit-3" class="w-5 h-5 text-blue-400"></i> 編輯帳號
+        </h3>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">E-mail</label>
+          <input v-model="editForm.email" :disabled="editForm.isSuperAdmin" class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2.5 text-sm text-slate-200 font-mono" :class="editForm.isSuperAdmin ? 'opacity-60 cursor-not-allowed' : ''">
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">暱稱</label>
+          <input v-model="editForm.nickname" class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2.5 text-sm text-slate-200">
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button @click="isEditModalOpen = false" class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs">取消</button>
+          <button @click="submitEditAccount" :disabled="isSubmitting" class="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-medium">儲存</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 權限設定視窗 -->
+    <div v-if="isPermModalOpen" class="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+      <div class="glass-modal p-6 rounded-2xl max-w-2xl w-full space-y-5 max-h-[90vh] overflow-y-auto">
+        <div class="flex justify-between items-center border-b border-slate-700/60 pb-3">
+          <div>
+            <h3 class="text-lg font-bold text-slate-100 flex items-center gap-2">
+              <i data-lucide="sliders" class="w-5 h-5 text-indigo-400"></i> 權限配置：{{ activeUserPerm.nickname || activeUserPerm.email }}
+            </h3>
+            <span class="text-xs font-mono text-slate-400">{{ activeUserPerm.email }}</span>
+          </div>
+          <button @click="isPermModalOpen = false" class="text-slate-400 hover:text-slate-200">✕</button>
+        </div>
+
+        <div class="space-y-4 p-4 bg-slate-900/70 rounded-xl border border-slate-800 text-xs">
+          <!-- 首頁權限 -->
+          <div class="space-y-2">
+            <div class="flex items-center gap-2 p-2 bg-slate-800/80 rounded-lg border border-slate-700 font-bold text-slate-200">
+              <span class="text-blue-400">1. 首頁</span>
+              <span class="text-[10px] bg-blue-500/20 text-blue-400 px-1.5 py-0.5 rounded font-normal">預設開啟</span>
+            </div>
+
+            <div class="ml-4 pl-4 border-l-2 border-slate-700/70 space-y-2.5 pt-1">
+              <div class="flex items-center justify-between p-2 bg-slate-850 rounded-lg border border-slate-800">
+                <span class="text-slate-300">1-1. 儲存空間</span>
+                <label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" v-model="activeUserPerm.permissions.disk.read" class="rounded text-blue-500"><span class="text-slate-400">讀取</span></label>
+              </div>
+              <div class="flex items-center justify-between p-2 bg-slate-850 rounded-lg border border-slate-800">
+                <span class="text-slate-300">1-2. 系統負載趨勢</span>
+                <label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" v-model="activeUserPerm.permissions.sys_load.read" class="rounded text-blue-500"><span class="text-slate-400">讀取</span></label>
+              </div>
+              <div class="flex items-center justify-between p-2 bg-slate-850 rounded-lg border border-slate-800">
+                <span class="text-slate-300">1-3. 即時網路頻寬</span>
+                <label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" v-model="activeUserPerm.permissions.net_bandwidth.read" class="rounded text-blue-500"><span class="text-slate-400">讀取</span></label>
+              </div>
+              <div class="flex items-center justify-between p-2 bg-slate-850 rounded-lg border border-slate-800">
+                <span class="text-slate-300">1-4. Docker 容器狀態</span>
+                <div class="flex gap-4">
+                  <label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" v-model="activeUserPerm.permissions.docker_status.read" @change="onReadToggle('docker_status')" class="rounded text-blue-500"><span class="text-slate-400">讀取</span></label>
+                  <label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" v-model="activeUserPerm.permissions.docker_status.write" @change="onWriteToggle('docker_status')" class="rounded text-emerald-500"><span class="text-slate-400">修改</span></label>
+                </div>
+              </div>
+              <div class="p-2 bg-slate-850 rounded-lg border border-slate-800 space-y-2">
+                <div class="flex items-center justify-between">
+                  <span class="text-slate-300">1-5. 服務導覽</span>
+                  <div class="flex gap-4">
+                    <label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" v-model="activeUserPerm.permissions.bookmarks.read" @change="onReadToggle('bookmarks')" class="rounded text-blue-500"><span class="text-slate-400">讀取</span></label>
+                    <label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" v-model="activeUserPerm.permissions.bookmarks.write" @change="onWriteToggle('bookmarks')" class="rounded text-emerald-500"><span class="text-slate-400">修改</span></label>
+                  </div>
+                </div>
+                <div v-if="activeUserPerm.permissions.bookmarks.read" class="p-2 bg-slate-900 rounded border border-slate-800 space-y-1">
+                  <div class="text-[11px] text-slate-400 font-bold">啟用服務：</div>
+                  <div class="flex gap-2 flex-wrap pt-1">
+                    <label class="flex items-center gap-1 text-[11px] bg-slate-800 px-2 py-1 rounded cursor-pointer"><input type="checkbox" :checked="isAllSelected('bookmarks')" @change="toggleSelectAll('bookmarks')" class="rounded text-blue-500"><span>全部服務</span></label>
+                    <label v-for="bm in allBookmarksList" :key="bm.id" class="flex items-center gap-1 text-[11px] bg-slate-800 px-2 py-1 rounded cursor-pointer"><input type="checkbox" :value="String(bm.id)" v-model="activeUserPerm.permissions.bookmarks.allowedIds" class="rounded text-blue-500"><span>{{ bm.name }}</span></label>
+                  </div>
+                </div>
+              </div>
+              <div class="p-2 bg-slate-850 rounded-lg border border-slate-800 space-y-2">
+                <div class="flex items-center justify-between">
+                  <span class="text-slate-300">1-6. 遠端開關機</span>
+                  <div class="flex gap-4">
+                    <label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" v-model="activeUserPerm.permissions.wol.read" @change="onReadToggle('wol')" class="rounded text-blue-500"><span class="text-slate-400">讀取</span></label>
+                    <label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" v-model="activeUserPerm.permissions.wol.write" @change="onWriteToggle('wol')" class="rounded text-emerald-500"><span class="text-slate-400">修改</span></label>
+                  </div>
+                </div>
+                <div v-if="activeUserPerm.permissions.wol.read" class="p-2 bg-slate-900 rounded border border-slate-800 space-y-1">
+                  <div class="text-[11px] text-slate-400 font-bold">啟用設備：</div>
+                  <div class="flex gap-2 flex-wrap pt-1">
+                    <label class="flex items-center gap-1 text-[11px] bg-slate-800 px-2 py-1 rounded cursor-pointer"><input type="checkbox" :checked="isAllSelected('wol')" @change="toggleSelectAll('wol')" class="rounded text-blue-500"><span>全部設備</span></label>
+                    <label v-for="w in allWolList" :key="w.id" class="flex items-center gap-1 text-[11px] bg-slate-800 px-2 py-1 rounded cursor-pointer"><input type="checkbox" :value="String(w.id)" v-model="activeUserPerm.permissions.wol.allowedIds" class="rounded text-blue-500"><span>{{ w.name }}</span></label>
+                  </div>
+                </div>
+              </div>
+              <div class="flex items-center justify-between p-2 bg-slate-850 rounded-lg border border-slate-800">
+                <span class="text-slate-300">1-7. 內網 Ping 快速檢測</span>
+                <label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" v-model="activeUserPerm.permissions.ping.read" class="rounded text-blue-500"><span class="text-slate-400">讀取</span></label>
+              </div>
+            </div>
+          </div>
+		  
+          <!-- 社宅權限 -->
+          <div class="p-2.5 bg-slate-800/80 rounded-lg border border-slate-700 flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <span class="font-bold text-slate-200">2. 社宅APP</span>
+              <span class="text-[10px] text-slate-400">(領包裹、繳房租)</span>
+            </div>
+            <label class="flex items-center gap-1.5 cursor-pointer">
+              <input type="checkbox" value="social_housing" v-model="activeUserPerm.tabs" @change="onSocialHousingTabToggle" class="rounded text-blue-500">
+              <span class="text-slate-300 font-medium">啟用</span>
+            </label>
+          </div>
+
+		  <!-- Dyson 權限 -->
+          <div class="p-2.5 bg-slate-800/80 rounded-lg border border-slate-700 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="font-bold text-slate-200">3. Dyson 風扇</span>
+              <label class="flex items-center gap-1.5 cursor-pointer">
+                <input type="checkbox" value="dyson_fan" v-model="activeUserPerm.tabs" @change="onDysonTabToggle" class="rounded text-blue-500">
+                <span class="text-slate-300">啟用</span>
+              </label>
+            </div>
+            <div v-if="activeUserPerm.tabs.includes('dyson_fan')" class="flex gap-4 pl-4 pt-1 border-t border-slate-700/60">
+              <label class="flex items-center gap-1.5 cursor-pointer">
+                <input type="checkbox" v-model="activeUserPerm.permissions.dyson_fan.read" class="rounded text-blue-500">
+                <span class="text-slate-400">檢視狀態</span>
+              </label>
+              <label class="flex items-center gap-1.5 cursor-pointer">
+                <input type="checkbox" v-model="activeUserPerm.permissions.dyson_fan.write" class="rounded text-emerald-500">
+                <span class="text-slate-400">操作控制 (開關/調整)</span>
+              </label>
+            </div>
+          </div>
+		  
+		  <!-- 電視遙控權限 -->
+          <div class="p-2.5 bg-slate-800/80 rounded-lg border border-slate-700 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="font-bold text-slate-200">4. 電視遙控器</span>
+              <label class="flex items-center gap-1.5 cursor-pointer">
+                <input type="checkbox" value="tv_remote" v-model="activeUserPerm.tabs" @change="onTvRemoteTabToggle" class="rounded text-blue-500">
+                <span class="text-slate-300">啟用</span>
+              </label>
+            </div>
+            <div v-if="activeUserPerm.tabs.includes('tv_remote')" class="flex gap-4 pl-4 pt-1 border-t border-slate-700/60">
+              <label class="flex items-center gap-1.5 cursor-pointer">
+                <input type="checkbox" v-model="activeUserPerm.permissions.tv_remote.read" class="rounded text-blue-500">
+                <span class="text-slate-400">檢視遙控器介面</span>
+              </label>
+              <label class="flex items-center gap-1.5 cursor-pointer">
+                <input type="checkbox" v-model="activeUserPerm.permissions.tv_remote.write" class="rounded text-emerald-500">
+                <span class="text-slate-400">操作控制 (按鍵/開啟APP)</span>
+              </label>
+            </div>
+          </div>
+		  
+          <!-- Docker 日誌權限 -->
+          <div class="p-2 bg-slate-800/80 rounded-lg border border-slate-700 flex items-center justify-between">
+            <span class="font-bold text-slate-200">5. Docker Log</span>
+            <label class="flex items-center gap-1.5 cursor-pointer">
+              <input type="checkbox" value="docker_log" v-model="activeUserPerm.tabs" @change="onDockerLogTabToggle" class="rounded text-blue-500">
+              <span class="text-slate-300">啟用</span>
+            </label>
+          </div>
+
+          <!-- 管理權限 -->
+          <div class="p-2 bg-slate-800/80 rounded-lg border border-slate-700 flex items-center justify-between">
+            <span class="font-bold text-slate-200">6. 權限管理</span>
+            <label class="flex items-center gap-1.5 cursor-pointer">
+              <input type="checkbox" value="admin_perm" v-model="activeUserPerm.tabs" @change="onAdminPermTabToggle" class="rounded text-blue-500">
+              <span class="text-slate-300">啟用</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="flex justify-end gap-2 pt-2">
+          <button @click="isPermModalOpen = false" class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs">取消</button>
+          <button @click="submitPermissions" class="px-5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-bold shadow-lg shadow-indigo-600/20">儲存樹狀權限</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 共用提示視窗 -->
+    <div v-if="customDialog.isOpen" class="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+      <div class="glass-modal p-6 rounded-2xl max-w-sm w-full space-y-4 border border-slate-700 shadow-2xl">
+        <div class="flex items-center gap-3">
+          <div class="p-2 rounded-xl" :class="customDialog.type === 'danger' ? 'bg-rose-500/20 text-rose-400' : 'bg-amber-500/20 text-amber-400'">
+            <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+          </div>
+          <h3 class="text-base font-bold text-slate-100">{{ customDialog.title }}</h3>
+        </div>
+        <p class="text-sm text-slate-300 leading-relaxed whitespace-pre-wrap">{{ customDialog.message }}</p>
+        <div class="flex justify-end gap-2 pt-2">
+          <button v-if="customDialog.cancelText" @click="customDialog.onCancel" class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs transition">
+            {{ customDialog.cancelText }}
+          </button>
+          <button @click="customDialog.onConfirm" class="px-4 py-2 rounded-lg text-xs font-medium transition text-white"
+                  :class="customDialog.type === 'danger' ? 'bg-rose-600 hover:bg-rose-500' : 'bg-blue-600 hover:bg-blue-500'">
+            {{ customDialog.confirmText }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    const { createApp, ref, computed, onMounted, nextTick } = Vue;
+
+    createApp({
+      setup() {
+        const cachedAuth = JSON.parse(localStorage.getItem('portal_auth_cache') || 'null');
+        const me = ref(cachedAuth || { email: '', nickname: '', tabs: [] });
+        const accounts = ref([]);
+        const allBookmarksList = ref([]);
+        const allWolList = ref([]);
+        const temperature = ref(0);
+
+        const isAddModalOpen = ref(false);
+        const addForm = ref({ email: '', nickname: '' });
+
+        const isEditModalOpen = ref(false);
+        const editForm = ref({ originalEmail: '', email: '', nickname: '' });
+
+        const isPermModalOpen = ref(false);
+        const activeUserPerm = ref(null);
+        const isSubmitting = ref(false);
+
+        const customDialog = ref({
+          isOpen: false, title: '', message: '', confirmText: '確定', cancelText: '取消', type: 'info', onConfirm: null, onCancel: null
+        });
+
+        const showAlert = (message, title = '系統提示', onConfirmCallback = null) => {
+          customDialog.value = {
+            isOpen: true, title, message, confirmText: '好', cancelText: '', type: 'info',
+            onConfirm: () => {
+              customDialog.value.isOpen = false;
+              if (onConfirmCallback) onConfirmCallback();
+            },
+            onCancel: null
+          };
+        };
+
+        const showConfirm = (message, onConfirm, title = '確認操作', type = 'confirm') => {
+          customDialog.value = {
+            isOpen: true, title, message, confirmText: '確定', cancelText: '取消', type,
+            onConfirm: () => { customDialog.value.isOpen = false; if (onConfirm) onConfirm(); },
+            onCancel: () => { customDialog.value.isOpen = false; }
+          };
+        };
+
+        // 權限鍵與頁籤標籤對照。
+        const tabNameMap = {
+          home: '首頁',
+          social_housing: '社宅APP',
+		  dyson_fan: 'Dyson風扇',
+          tv_remote: '電視遙控器',
+          docker_log: 'Docker Log',
+          admin_perm: '權限管理'
+        };
+
+        const isSuperAdmin = computed(() => me.value.isSuperAdmin === true);
+        const canRead = (key) => isSuperAdmin.value || me.value.permissions?.[key]?.read === true;
+        const hasTab = (tab) => isSuperAdmin.value || me.value.tabs?.includes(tab);
+        const getVisibleTabs = (tabs) => (tabs || []).filter(t => t !== 'logout');
+
+        const userDisplayName = computed(() => {
+          const email = me.value.email || '';
+          const nick = (me.value.nickname || '').trim();
+          return nick ? `${email} (${nick})` : email;
+        });
+
+        const fetchMe = async () => {
+          const res = await fetch('/api/auth/me');
+          me.value = await res.json();
+          if (!hasTab('admin_perm')) {
+            showAlert('您沒有權限管理的訪問權限', '權限不足', () => {
+              window.location.href = 'index.html';
+            });
+          }
+        };
+
+        const fetchTemp = async () => {
+          try {
+            const res = await fetch('/api/metrics');
+            const data = await res.json();
+            temperature.value = data.temperature || 42;
+          } catch(e) {}
+        };
+
+        const fetchAccounts = async () => {
+          const res = await fetch('/api/admin/accounts');
+          const data = await res.json();
+          accounts.value = data.accounts || [];
+        };
+
+        const fetchResources = async () => {
+          const [resB, resW] = await Promise.all([fetch('/api/bookmarks'), fetch('/api/wol/list')]);
+          allBookmarksList.value = await resB.json();
+          allWolList.value = await resW.json();
+        };
+
+        const openAddAccountModal = () => {
+          addForm.value = { email: '', nickname: '' };
+          isAddModalOpen.value = true;
+        };
+
+        const submitAddAccount = async () => {
+          isSubmitting.value = true;
+          try {
+            const res = await fetch('/api/admin/accounts', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(addForm.value)
+            });
+            const data = await res.json();
+            if (!data.success) throw new Error(data.error);
+            isAddModalOpen.value = false;
+            fetchAccounts();
+            showAlert('帳號新增成功！');
+          } catch (e) { showAlert(e.message, '操作失敗'); }
+          finally { isSubmitting.value = false; }
+        };
+
+        const openEditAccountModal = (acc) => {
+          editForm.value = { originalEmail: acc.email, isSuperAdmin: acc.isSuperAdmin, email: acc.email, nickname: acc.nickname };
+          isEditModalOpen.value = true;
+        };
+
+        const submitEditAccount = async () => {
+          isSubmitting.value = true;
+          try {
+            const res = await fetch('/api/admin/accounts', {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(editForm.value)
+            });
+            const data = await res.json();
+            if (!data.success) throw new Error(data.error);
+            isEditModalOpen.value = false;
+            fetchAccounts();
+            showAlert('帳號資訊已成功更新！');
+          } catch (e) { showAlert(e.message, '操作失敗'); }
+          finally { isSubmitting.value = false; }
+        };
+
+        const deleteAccount = async (email) => {
+          showConfirm(`確定要刪除【${email}】嗎？`, async () => {
+            try {
+              const res = await fetch('/api/admin/accounts', {
+                method: 'DELETE',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email })
+              });
+              const data = await res.json();
+              if (!data.success) throw new Error(data.error);
+              fetchAccounts();
+              showAlert(`已成功刪除 ${email}`);
+            } catch (e) { showAlert(e.message, '操作失敗'); }
+          }, '刪除帳號確認', 'danger');
+        };
+
+        const openPermConfigModal = (acc) => {
+          activeUserPerm.value = JSON.parse(JSON.stringify(acc));
+          
+          // 舊帳號可能尚無社宅權限欄位。
+          if (!activeUserPerm.value.permissions.social_housing) {
+            activeUserPerm.value.permissions.social_housing = { read: true, write: true };
+          }
+          if (!activeUserPerm.value.permissions.dyson_fan) {
+            activeUserPerm.value.permissions.dyson_fan = { read: true, write: false };
+          }
+          if (!activeUserPerm.value.permissions.tv_remote) {
+            activeUserPerm.value.permissions.tv_remote = { read: true, write: false };
+          }
+          if (!activeUserPerm.value.permissions.bookmarks.allowedIds) activeUserPerm.value.permissions.bookmarks.allowedIds = ['all'];
+          if (!activeUserPerm.value.permissions.wol.allowedIds) activeUserPerm.value.permissions.wol.allowedIds = ['all'];
+          isPermModalOpen.value = true;
+          nextTick(() => lucide.createIcons());
+        };
+
+        const onSocialHousingTabToggle = (e) => {
+          if (!activeUserPerm.value.permissions.social_housing) {
+            activeUserPerm.value.permissions.social_housing = { read: true, write: true };
+          }
+          activeUserPerm.value.permissions.social_housing.read = e.target.checked;
+          activeUserPerm.value.permissions.social_housing.write = e.target.checked;
+        };
+
+        const onDysonTabToggle = (e) => {
+          if (!activeUserPerm.value.permissions.dyson_fan) {
+            activeUserPerm.value.permissions.dyson_fan = { read: true, write: false };
+          }
+          activeUserPerm.value.permissions.dyson_fan.read = e.target.checked;
+          if (!e.target.checked) activeUserPerm.value.permissions.dyson_fan.write = false;
+        };
+		
+		const onTvRemoteTabToggle = (e) => {
+          if (!activeUserPerm.value.permissions.tv_remote) {
+            activeUserPerm.value.permissions.tv_remote = { read: true, write: false };
+          }
+          activeUserPerm.value.permissions.tv_remote.read = e.target.checked;
+          if (!e.target.checked) activeUserPerm.value.permissions.tv_remote.write = false;
+        };
+
+        const onWriteToggle = (key) => { if (activeUserPerm.value.permissions[key].write) activeUserPerm.value.permissions[key].read = true; };
+        const onReadToggle = (key) => { if (!activeUserPerm.value.permissions[key].read) activeUserPerm.value.permissions[key].write = false; };
+        const onDockerLogTabToggle = (e) => { activeUserPerm.value.permissions.docker_log.read = e.target.checked; };
+        const onAdminPermTabToggle = (e) => {
+          activeUserPerm.value.permissions.admin_perm.read = e.target.checked;
+          activeUserPerm.value.permissions.admin_perm.write = e.target.checked;
+        };
+
+        const isAllSelected = (type) => {
+          const list = activeUserPerm.value.permissions[type].allowedIds;
+          return list && list.includes('all');
+        };
+
+        const toggleSelectAll = (type) => {
+          const perm = activeUserPerm.value.permissions[type];
+          if (perm.allowedIds.includes('all')) perm.allowedIds = [];
+          else perm.allowedIds = ['all'];
+        };
+
+        const submitPermissions = async () => {
+          try {
+            const res = await fetch('/api/admin/permissions', {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                email: activeUserPerm.value.email,
+                tabs: activeUserPerm.value.tabs,
+                permissions: activeUserPerm.value.permissions
+              })
+            });
+            const data = await res.json();
+            if (!data.success) throw new Error(data.error);
+            isPermModalOpen.value = false;
+            fetchAccounts();
+            showAlert('樹狀權限配置已成功儲存！');
+          } catch (e) { showAlert(e.message, '儲存失敗'); }
+        };
+
+        const logout = () => {
+          showConfirm('確定要登出嗎？', () => { window.location.href = '/cdn-cgi/access/logout'; }, '登出確認');
+        };
+
+        onMounted(async () => {
+          await fetchMe();
+          fetchTemp();
+          await fetchAccounts();
+          await fetchResources();
+          nextTick(() => lucide.createIcons());
+        });
+
+        return {
+          me, accounts, tabNameMap, getVisibleTabs, isAddModalOpen, addForm,
+          isEditModalOpen, editForm, isPermModalOpen, activeUserPerm, isSubmitting,
+          allBookmarksList, allWolList, temperature, canRead, hasTab, userDisplayName,
+          customDialog, showAlert, showConfirm, openAddAccountModal, submitAddAccount,
+          openEditAccountModal, submitEditAccount, deleteAccount, openPermConfigModal,
+          onWriteToggle, onReadToggle, onSocialHousingTabToggle, onDysonTabToggle, onTvRemoteTabToggle, onDockerLogTabToggle, onAdminPermTabToggle,
+          isAllSelected, toggleSelectAll, submitPermissions, logout
+        };
+      }
+    }).component('portal-header', PortalHeader).mount('#app');
+  </script>
+</body>
+</html>

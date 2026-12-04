@@ -1,0 +1,10 @@
+/data/
+/node_modules/
+.env
+.env.*
+!.env.example
+*.local
+*.log
+.DS_Store
+Thumbs.db
+.vscode/

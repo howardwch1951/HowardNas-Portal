@@ -1,0 +1,22 @@
+version: '3.8'
+
+services:
+  web:
+    image: node:20-alpine
+    container_name: web
+    restart: always
+    network_mode: host
+    working_dir: /app
+    volumes:
+      # 掛載程式碼目錄
+      - /volume1/docker/web:/app
+      # 讀取 Docker 控制通訊埠 (用以控制啟動/停止容器)
+      - /var/run/docker.sock:/var/run/docker.sock
+      # 掛載 volume1 供精準讀取 SHR 磁碟使用量
+      - /volume1:/host_volume1:ro
+    env_file:
+      - .env
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+    command: sh -c "apk add --no-cache iputils > /dev/null 2>&1 && npm install --production && node server.js"
